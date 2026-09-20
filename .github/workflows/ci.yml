@@ -162,9 +162,14 @@ jobs:
     - name: Update module path
       run: echo "MODULE_PATH=$(realpath target/release/libvalkey_bloom.so)" >> $GITHUB_ENV
     - name: Run integration tests 
+      shell: bash
       run: |
+        # Preserve pytest's exit status while still reporting sanitizer output.
+        set +e
         python -m pytest --capture=sys --cache-clear -v "tests/" -m "not skip_for_asan" 2>&1 | tee test_output.tmp
-        
+        PYTEST_STATUS=${PIPESTATUS[0]}
+        set -e
+
         if grep -q "LeakSanitizer: detected memory leaks" test_output.tmp; then
           RED='\033[0;31m'
           echo -e "${RED}Memory leaks detected in the following tests:"
@@ -180,3 +185,4 @@ jobs:
           exit 1
         fi
         rm test_output.tmp
+        exit "$PYTEST_STATUS"
