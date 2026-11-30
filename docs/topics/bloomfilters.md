@@ -61,7 +61,7 @@ In this username example, we can use a Bloom filter to track every username that
 ## Tutorial
 
 **There are two ways to run valkey-bloom:**
-   - **Docker**: Follow the steps here for using the [valkey bundle](valkey-bundle.md)
+   - **Docker**: Follow the steps here for using the [valkey bundle](https://valkey.io/topics/valkey-bundle/)
    - **Build from source**: Follow the [build instructions](https://github.com/valkey-io/valkey-bloom/blob/unstable/README.md#build-instructions)
 
 
