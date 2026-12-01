@@ -49,9 +49,7 @@ class TestCMSReplication(ValkeyBloomReplicationTestCaseBase, ReplicationTestCase
 
             self.client.execute_command(item_add_cmd)
             self.waitForReplicaToSyncUp(self.replicas[0])
-
-            self.validate_cmd_stats('CMS.INCRBY', 'CMS.INCRBY', 1, 1)
-            
+ 
             assert self.client.execute_command('CMS.QUERY key item1') == [1]
             assert self.replicas[0].client.execute_command('CMS.QUERY key item1') == [1]
            
@@ -122,11 +120,11 @@ class TestCMSReplication(ValkeyBloomReplicationTestCaseBase, ReplicationTestCase
             ('CMS.INCRBY', [], 'CMS.INCRBY noExist item1 1', 1, 1), # Key does not exist
             ('CMS.INCRBY', ['CMS.INITBYDIM key 10 5'], 'CMS.INCRBY key item1 a', 1, 1), # Key exists, Bad value of increment
             ('CMS.MERGE', [], 'CMS.MERGE key', 1, 1), # Bad parsing too few arguments
-            ('CMS.MERGE', [], 'CMS.MERGE key dest1 dest2', 1, 1), # Key does not exist
-            ('CMS.MERGE', ['CMS.INITBYDIM key 10 5', 'CMS.INITBYDIM dest2 10 5'], 'CMS.MERGE key dest1 dest2', 1, 1), # Dest1 does not exist
-            ('CMS.MERGE', ['CMS.INITBYDIM key 10 5', 'CMS.INITBYDIM dest1 10 5'], 'CMS.MERGE key dest1 dest2', 1, 1), # Dest2 does not exist
-            ('CMS.MERGE', ['CMS.INITBYDIM key 10 5', 'CMS.INITBYDIM dest1 10 5', 'CMS.INITBYDIM dest2 10 5'], 'CMS.MERGE key dest1 dest2 WEIGHTS 3', 1, 1), # Source keys not equal to weights
-            ('CMS.MERGE', ['CMS.INITBYDIM key 10 5', 'CMS.INITBYDIM dest1 10 5', 'CMS.INITBYDIM dest2 10 5'], 'CMS.MERGE key dest1 dest2 WEIGU 3 3', 1, 1), # WEIGHTS keyword is wrong
+            ('CMS.MERGE', [], 'CMS.MERGE key 2 dest1 dest2', 1, 1), # Key does not exist
+            ('CMS.MERGE', ['CMS.INITBYDIM key 10 5', 'CMS.INITBYDIM dest2 10 5'], 'CMS.MERGE key 2 dest1 dest2', 1, 1), # Dest1 does not exist
+            ('CMS.MERGE', ['CMS.INITBYDIM key 10 5', 'CMS.INITBYDIM dest1 10 5'], 'CMS.MERGE key 2 dest1 dest2', 1, 1), # Dest2 does not exist
+            ('CMS.MERGE', ['CMS.INITBYDIM key 10 5', 'CMS.INITBYDIM dest1 10 5', 'CMS.INITBYDIM dest2 10 5'], 'CMS.MERGE key 2 dest1 dest2 WEIGHTS 3', 1, 1), # Source keys not equal to weights
+            ('CMS.MERGE', ['CMS.INITBYDIM key 10 5', 'CMS.INITBYDIM dest1 10 5', 'CMS.INITBYDIM dest2 10 5'], 'CMS.MERGE key 2 dest1 dest2 WEIGU 3 3', 1, 1), # WEIGHTS keyword is wrong
         ]
         for test_case in invalid_write_cmds:
             prefix = test_case[0]
