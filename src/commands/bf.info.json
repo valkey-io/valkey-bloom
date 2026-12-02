@@ -37,9 +37,9 @@
                         "token": "FILTERS"
                     },
                     {
-                        "name": "expansion",
+                        "name": "items",
                         "type": "pure-token",
-                        "token": "EXPANSION"
+                        "token": "ITEMS"
                     },
                     {
                         "name": "error",
@@ -47,9 +47,14 @@
                         "token": "ERROR"
                     },
                     {
+                        "name": "expansion",
+                        "type": "pure-token",
+                        "token": "EXPANSION"
+                    },
+                    {
                         "name": "tightening",
                         "type": "pure-token",
-                        "token": "TIGHTENTING"
+                        "token": "TIGHTENING"
                     },
                     {
                         "name": "maxscaledcapacity",
