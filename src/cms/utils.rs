@@ -1,4 +1,4 @@
-use flowstats::{traits::Sketch, CountMinSketch};
+use flowstats::CountMinSketch;
 
 /// Client Errors
 pub const ERROR: &str = "ERROR";
