@@ -18,31 +18,6 @@ pub fn ln(x: f64) -> f64 {
     libm::log(x)
 }
 
-
-#[cfg(not(feature = "std"))]
-#[inline]
-pub fn log2(x: f64) -> f64 {
-    libm::log2(x)
-}
-
-#[cfg(not(feature = "std"))]
-#[inline]
-pub fn exp2(x: f64) -> f64 {
-    libm::exp2(x)
-}
-
-#[cfg(not(feature = "std"))]
-#[inline]
-pub fn sqrt(x: f64) -> f64 {
-    libm::sqrt(x)
-}
-
-#[cfg(not(feature = "std"))]
-#[inline]
-pub fn asin(x: f64) -> f64 {
-    libm::asin(x)
-}
-
 #[cfg(feature = "std")]
 #[inline]
 pub fn ceil(x: f64) -> f64 {
@@ -53,23 +28,4 @@ pub fn ceil(x: f64) -> f64 {
 #[inline]
 pub fn ceil(x: f64) -> f64 {
     libm::ceil(x)
-}
-
-#[cfg(feature = "std")]
-#[inline]
-#[allow(dead_code)]
-pub fn floor(x: f64) -> f64 {
-    x.floor()
-}
-
-#[cfg(not(feature = "std"))]
-#[inline]
-pub fn floor(x: f64) -> f64 {
-    libm::floor(x)
-}
-
-#[cfg(not(feature = "std"))]
-#[inline]
-pub fn powi(x: f64, n: i32) -> f64 {
-    libm::pow(x, n as f64)
 }

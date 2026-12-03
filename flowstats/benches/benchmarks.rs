@@ -5,18 +5,11 @@
 
 //! Benchmarks for flowstats algorithms
 //!
-//! Run with: cargo bench --features full
-
-// Require all features for benchmarks
-#[cfg(not(all(
-    feature = "frequency",
-)))]
-compile_error!("Benchmarks require all features. Run: cargo bench --features full");
+//! Run with: cargo bench
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
 
-use flowstats::frequency::{CountMinSketch};
-use flowstats::traits::{Sketch};
+use flowstats::frequency::CountMinSketch;
 
 // ============================================================================
 // Count-Min Sketch Benchmarks

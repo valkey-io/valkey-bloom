@@ -9,13 +9,12 @@
 //!
 //! # Algorithms
 //!
-//! - [`CountMinSketch`]: Classic count-min sketch with optional conservative update
+//! - [`CountMinSketch`]: Classic count-min sketch
 //!
 //! # Example
 //!
 //! ```
 //! use flowstats::frequency::CountMinSketch;
-//! use flowstats::traits::FrequencySketch;
 //!
 //! let mut cms = CountMinSketch::new(0.01, 0.001); // 1% error, 0.1% probability
 //!

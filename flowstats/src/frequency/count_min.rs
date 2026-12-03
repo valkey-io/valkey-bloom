@@ -7,8 +7,8 @@
 //! The Count-Min Sketch is a probabilistic data structure for estimating
 //! the frequency of elements in a data stream.
 
+use crate::error::MergeError;
 use crate::math;
-use crate::traits::{FrequencySketch, MergeError, Sketch};
 use xxhash_rust::xxh3::xxh3_64_with_seed;
 
 #[cfg(feature = "std")]
@@ -17,7 +17,7 @@ use std::vec::Vec;
 #[cfg(not(feature = "std"))]
 extern crate alloc;
 #[cfg(not(feature = "std"))]
-use alloc::vec::Vec;
+use alloc::{format, vec, vec::Vec};
 
 /// Count-Min Sketch for frequency estimation
 ///
@@ -30,7 +30,6 @@ use alloc::vec::Vec;
 ///
 /// ```
 /// use flowstats::frequency::CountMinSketch;
-/// use flowstats::traits::FrequencySketch;
 ///
 /// // Create with 1% error rate and 0.1% failure probability
 /// let mut cms = CountMinSketch::new(0.01, 0.001);
@@ -54,8 +53,6 @@ pub struct CountMinSketch {
     table: Vec<Vec<u64>>,
     /// Total count of all items
     total_count: u64,
-    /// Number of updates
-    num_updates: u64,
     /// Seeds for hash functions
     seeds: Vec<u64>,
 }
@@ -103,7 +100,6 @@ impl CountMinSketch {
             depth,
             table: vec![vec![0u64; width]; depth],
             total_count: 0,
-            num_updates: 0,
             seeds,
         }
     }
@@ -125,36 +121,12 @@ impl CountMinSketch {
 
     /// Add count to an item
     pub fn add(&mut self, item: &[u8], count: u64) {
-        self.num_updates += 1;
         self.total_count += count;
 
         for (row, &seed) in self.seeds.iter().enumerate() {
             let hash = xxh3_64_with_seed(item, seed);
             let col = (hash as usize) % self.width;
             self.table[row][col] = self.table[row][col].saturating_add(count);
-        }
-    }
-
-    /// Add count using conservative update
-    ///
-    /// Conservative update improves accuracy by only incrementing counters
-    /// up to the new estimated value. This reduces over-counting.
-    pub fn add_conservative(&mut self, item: &[u8], count: u64) {
-        self.num_updates += 1;
-        self.total_count += count;
-
-        // First pass: find current estimate (minimum)
-        let min_val = self.estimate(item);
-        let new_val = min_val.saturating_add(count);
-
-        // Second pass: set all counters to at least new_val
-        for (row, &seed) in self.seeds.iter().enumerate() {
-            let hash = xxh3_64_with_seed(item, seed);
-            let col = (hash as usize) % self.width;
-
-            if self.table[row][col] < new_val {
-                self.table[row][col] = new_val;
-            }
         }
     }
 
@@ -171,44 +143,10 @@ impl CountMinSketch {
         min_count
     }
 
-    /// Inner product of two sketches
+    /// Merge another sketch into this one by adding its counters element-wise
     ///
-    /// This can be used to estimate the dot product of two frequency distributions.
-    pub fn inner_product(&self, other: &Self) -> Option<u64> {
-        if self.width != other.width || self.depth != other.depth {
-            return None;
-        }
-
-        let mut min_product = u64::MAX;
-
-        for row in 0..self.depth {
-            let product: u64 = self.table[row]
-                .iter()
-                .zip(other.table[row].iter())
-                .fold(0u64, |acc, (&a, &b)| {
-                    acc.saturating_add(a.saturating_mul(b))
-                });
-            min_product = min_product.min(product);
-        }
-
-        Some(min_product)
-    }
-
-    /// Theoretical error bound (epsilon * total_count)
-    pub fn error_bound(&self) -> u64 {
-        let epsilon = core::f64::consts::E / self.width as f64;
-        (epsilon * self.total_count as f64) as u64
-    }
-}
-
-impl Sketch for CountMinSketch {
-    type Item = [u8];
-
-    fn update(&mut self, item: &[u8]) {
-        self.add(item, 1);
-    }
-
-    fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
+    /// Returns an error if the two sketches do not have the same width and depth.
+    pub fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
         if self.width != other.width || self.depth != other.depth {
             return Err(MergeError::IncompatibleConfig {
                 expected: format!("{}x{}", self.width, self.depth),
@@ -223,52 +161,15 @@ impl Sketch for CountMinSketch {
         }
 
         self.total_count += other.total_count;
-        self.num_updates += other.num_updates;
 
         Ok(())
     }
 
-    fn clear(&mut self) {
-        for row in &mut self.table {
-            row.fill(0);
-        }
-        self.total_count = 0;
-        self.num_updates = 0;
-    }
-
-    fn size_bytes(&self) -> usize {
+    /// Approximate heap + inline memory footprint of the sketch in bytes
+    pub fn size_bytes(&self) -> usize {
         core::mem::size_of::<Self>()
             + self.depth * self.width * core::mem::size_of::<u64>()
             + self.seeds.len() * core::mem::size_of::<u64>()
-    }
-
-    fn count(&self) -> u64 {
-        self.num_updates
-    }
-}
-
-
-impl FrequencySketch for CountMinSketch {
-    fn estimate_frequency(&self, item: &[u8]) -> u64 {
-        self.estimate(item)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for CountMinSketch {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("CountMinSketch", 6)?;
-        state.serialize_field("width", &self.width)?;
-        state.serialize_field("depth", &self.depth)?;
-        state.serialize_field("table", &self.table)?;
-        state.serialize_field("total_count", &self.total_count)?;
-        state.serialize_field("num_updates", &self.num_updates)?;
-        state.serialize_field("seeds", &self.seeds)?;
-        state.end()
     }
 }
 
@@ -296,29 +197,6 @@ mod tests {
         let cms = CountMinSketch::new(0.01, 0.01);
         assert_eq!(cms.estimate(b"anything"), 0);
         assert_eq!(cms.total_count(), 0);
-    }
-
-    #[test]
-    fn test_conservative_update() {
-        let mut cms1 = CountMinSketch::new(0.001, 0.001);
-        let mut cms2 = CountMinSketch::new(0.001, 0.001);
-
-        // Add many items
-        for i in 0..10000 {
-            let item = format!("item_{}", i);
-            cms1.add(item.as_bytes(), 1);
-            cms2.add_conservative(item.as_bytes(), 1);
-        }
-
-        // Conservative update should generally have lower estimates for items we query
-        // (fewer collisions impacting the count)
-        let test_item = b"test_item";
-        cms1.add(test_item, 100);
-        cms2.add_conservative(test_item, 100);
-
-        // Both should report at least 100
-        assert!(cms1.estimate(test_item) >= 100);
-        assert!(cms2.estimate(test_item) >= 100);
     }
 
     #[test]
@@ -352,18 +230,6 @@ mod tests {
     }
 
     #[test]
-    fn test_clear() {
-        let mut cms = CountMinSketch::new(0.01, 0.01);
-
-        cms.add(b"item", 100);
-        assert!(cms.estimate(b"item") >= 100);
-
-        cms.clear();
-        assert_eq!(cms.estimate(b"item"), 0);
-        assert_eq!(cms.total_count(), 0);
-    }
-
-    #[test]
     fn test_heavy_usage() {
         let mut cms = CountMinSketch::new(0.01, 0.001);
 
@@ -383,28 +249,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_error_bound() {
-        let cms = CountMinSketch::new(0.01, 0.001);
-        // Error bound formula: epsilon * total_count
-        // Initially 0
-        assert_eq!(cms.error_bound(), 0);
-    }
-
-    #[test]
-    fn test_inner_product() {
-        let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
-        let mut cms2 = CountMinSketch::with_dimensions(1000, 5);
-
-        cms1.add(b"a", 10);
-        cms1.add(b"b", 5);
-
-        cms2.add(b"a", 3);
-        cms2.add(b"b", 2);
-
-        // Inner product should give approximation of sum(f1[i] * f2[i])
-        // = 10*3 + 5*2 = 40
-        let ip = cms1.inner_product(&cms2).unwrap();
-        assert!(ip >= 40, "inner product {} < 40", ip);
-    }
 }
