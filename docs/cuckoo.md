@@ -56,9 +56,10 @@ An unsuccessful insertion costs O(L + (F + I) × B), where L is item length,
 F is the subfilter count, I is `MAXITERATIONS` and B is bucket size.
 
 Each new subfilter requests the previous subfilter's capacity multiplied by the
-expansion rate. The default is `bf.cuckoo-expansion 2`; `CF.RESERVE ... EXPANSION`
-overrides it per object. `CF.ADD`, `CF.ADDNX`, `CF.INSERT` and `CF.INSERTNX` create
-objects with the configured default. Each object stores its expansion rate, so
+expansion rate. The default is `bf.cuckoo-expansion 1`, the same as RedisBloom's
+`CF.RESERVE`; `CF.RESERVE ... EXPANSION` overrides it per object. `CF.ADD`,
+`CF.ADDNX`, `CF.INSERT` and `CF.INSERTNX` create objects with the configured
+default. Each object stores its expansion rate, so
 replication, RDB, AOF and `CF.LOAD` keep it when the default changes.
 
 ### False positive rate grows with each subfilter
@@ -66,8 +67,9 @@ replication, RDB, AOF and `CF.LOAD` keep it when the default changes.
 Lookups check every subfilter, and every subfilter uses the same 8-bit
 fingerprints, so each subfilter adds its own false positive rate. Bloom filters
 tighten the error rate of each new subfilter (`bf.bloom-tightening-ratio`); Cuckoo
-filters do not. Fewer, larger subfilters keep the rate lower, which is why the
-default expansion is 2 and not 1. RedisBloom defaults `CF.RESERVE` to expansion 1.
+filters do not. Fewer, larger subfilters keep the rate lower. When the final item
+count is not known in advance, reserve the object with `EXPANSION 2` or higher, or
+set `bf.cuckoo-expansion` for objects that `CF.ADD` and `CF.INSERT` create.
 
 Measured on a default object (capacity 1000, bucket size 4, max iterations 20)
 with 20,000 items that were never inserted:
@@ -101,7 +103,7 @@ Field names are case insensitive; quote names containing spaces.
 | Number of filters | Subfilter count |
 | Bucket size | Fingerprint slots per bucket |
 | Max iterations | Maximum eviction attempts per insertion |
-| Expansion rate | Growth factor (default 2); 0 disables scaling |
+| Expansion rate | Growth factor (default 1); 0 disables scaling |
 
 ## Persistence and replication
 

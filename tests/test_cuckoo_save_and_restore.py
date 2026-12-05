@@ -205,27 +205,28 @@ class TestCuckooSaveRestore(CuckooTestCase):
         assert count2_after == 1
 
     def test_rdb_keeps_stored_expansion_after_default_changes(self):
-        """An object created under the former default (1) keeps it after restart."""
+        """An object created with expansion 2 keeps it after a restart with the default (1)."""
         client = self.server.get_new_client()
-        client.config_set('bf.cuckoo-expansion', 1)
+        client.config_set('bf.cuckoo-expansion', 2)
         client.config_set('bf.cuckoo-capacity', 64)
         client.execute_command('CF.ADD', 'old', 'item')
-        assert client.execute_command('CF.INFO', 'old', 'Expansion rate') == 1
+        assert client.execute_command('CF.INFO', 'old', 'Expansion rate') == 2
         before = client.dump('old')
         client.save()
         self.server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=True)
         wait_for_equal(lambda: self.server.is_rdb_done_loading(), True)
         client = self.server.get_new_client()
-        assert client.config_get('bf.cuckoo-expansion') == {'bf.cuckoo-expansion': '2'}
+        assert client.config_get('bf.cuckoo-expansion') == {'bf.cuckoo-expansion': '1'}
         assert client.dump('old') == before
-        assert client.execute_command('CF.INFO', 'old', 'Expansion rate') == 1
+        assert client.execute_command('CF.INFO', 'old', 'Expansion rate') == 2
         first = client.execute_command('CF.INFO', 'old', 'Number of buckets')
         i = 0
         while client.execute_command('CF.INFO', 'old', 'Number of filters') == 1:
             client.execute_command('CF.ADD', 'old', f'item{i}')
             i += 1
-        # Growth uses the stored expansion, not the current default.
-        assert client.execute_command('CF.INFO', 'old', 'Number of buckets') == 2 * first
+        # Growth uses the stored expansion, not the current default: the second
+        # subfilter requests twice the capacity, so it has twice the buckets.
+        assert client.execute_command('CF.INFO', 'old', 'Number of buckets') == 3 * first
 
     def test_rdb_load_rejects_object_over_local_memory_limit(self):
         client = self.server.get_new_client()

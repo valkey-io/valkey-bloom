@@ -77,9 +77,9 @@ pub const CUCKOO_MAX_KICKS_DEFAULT: i64 = 20;
 pub const CUCKOO_MAX_KICKS_MIN: i64 = 1;
 pub const CUCKOO_MAX_KICKS_MAX: i64 = 65535;
 
-// Fingerprints do not tighten per subfilter, so the false positive rate
-// grows with the subfilter count. Doubling keeps that count logarithmic.
-pub const CUCKOO_EXPANSION_DEFAULT: i64 = 2;
+// Same default as RedisBloom's CF.RESERVE. See docs/cuckoo.md for how the
+// false positive rate grows with the subfilter count.
+pub const CUCKOO_EXPANSION_DEFAULT: i64 = 1;
 pub const CUCKOO_EXPANSION_MIN: u32 = 0;
 pub const CUCKOO_EXPANSION_MAX: u32 = 32768;
 
