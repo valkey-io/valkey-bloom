@@ -58,6 +58,16 @@ allocating buckets. Local creation, growth and client `CF.LOAD` enforce the obje
 memory limit; RDB loading, `RESTORE` and mandatory replication/AOF replay bypass it.
 This limit is not a cap on total server memory during restoration.
 
+With `aof-use-rdb-preamble no`, AOF rewrite writes each filter as one `CF.LOAD`
+command with the complete snapshot as one argument, the same as `BF.LOAD` for
+Bloom filters. The Valkey AOF loader does not apply `proto-max-bulk-len`, so the
+server loads such an AOF file at any snapshot size. Loading holds the argument
+and the decoded filter in memory at the same time, about twice the filter size
+for that key. Tools that send AOF commands to a server over a client connection
+are subject to `proto-max-bulk-len` (default 512 MB) and get a protocol error for
+a larger snapshot. With the default `aof-use-rdb-preamble yes`, the rewrite uses
+the chunked RDB format and `CF.LOAD` is not used.
+
 ## Defragmentation and CI
 
 `INFO MODULES` exposes `bf_cuckoo_defrag_hits`, `bf_cuckoo_defrag_misses` and

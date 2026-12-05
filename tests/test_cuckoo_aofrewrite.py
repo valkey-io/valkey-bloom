@@ -275,3 +275,25 @@ class TestCuckooAOFRewrite(CuckooTestCase):
 
         assert client.execute_command('CF.INFO', 'loadCmdTest', 'Number of items deleted') == 1
         assert client.execute_command('CF.INFO', 'loadedCopy', 'Number of items deleted') == 1
+
+    def test_aof_load_ignores_proto_max_bulk_len(self):
+        """AOF rewrite emits one CF.LOAD argument per object. The AOF loader does
+        not apply proto-max-bulk-len, so a snapshot above that limit still loads."""
+        client = self.server.get_new_client()
+        proto_max_bulk_len = 1024 * 1024  # smallest value Valkey accepts
+        self.server.args['proto-max-bulk-len'] = str(proto_max_bulk_len)
+        client.config_set('proto-max-bulk-len', proto_max_bulk_len)
+
+        client.execute_command('CF.RESERVE', 'bigAOF', 4000000)
+        client.execute_command('CF.ADD', 'bigAOF', 'item1')
+        before = client.dump('bigAOF')
+        snapshots = rewrite_cuckoo_aof(client, self.server)
+        assert len(snapshots[b'bigAOF']) > proto_max_bulk_len
+
+        self.server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=True)
+        assert self.server.is_alive()
+        wait_for_equal(lambda: self.server.get_new_client().info('persistence')['loading'], 0)
+        client = self.server.get_new_client()
+        assert client.config_get('proto-max-bulk-len')['proto-max-bulk-len'] == str(proto_max_bulk_len)
+        assert client.dump('bigAOF') == before
+        assert client.execute_command('CF.EXISTS', 'bigAOF', 'item1') == 1
