@@ -162,7 +162,8 @@ class TestCuckooSnapshotValidation(CuckooTestCase):
             invalid.append(snapshot[:offset] + struct.pack('<Q', value) + snapshot[offset + 8:])
         metrics = client.info('modules')
         for data in invalid:
-            with pytest.raises(ResponseError):
+            # Covers the plain and the "Unsupported version" variants.
+            with pytest.raises(ResponseError, match='^cuckoo object decoding failed'):
                 client.execute_command('CF.LOAD', 'invalid', data)
             assert not client.exists('invalid')
         after = client.info('modules')
@@ -184,7 +185,7 @@ class TestCuckooSnapshotValidation(CuckooTestCase):
         try:
             # Positive control ensures the unmodified framing can be restored.
             client.restore('control', 0, dump)
-            with pytest.raises(ResponseError):
+            with pytest.raises(ResponseError, match='^Bad data format$'):
                 client.restore('invalid', 0, invalid)
             assert not client.exists('invalid')
             assert client.ping()

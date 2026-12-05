@@ -225,19 +225,50 @@ class TestCuckooCorrectness(CuckooTestCase):
         """Test that CF.INFO accurately reflects filter state"""
         client = self.server.get_new_client()
 
-        # Create filter
-        assert client.execute_command('CF.RESERVE myfilter 1000') == b'OK'
+        def info():
+            reply = client.execute_command('CF.INFO', 'myfilter')
+            return dict(zip(reply[::2], reply[1::2]))
+
+        # Create filter: 1000 / 4 = 250 buckets, rounded up to 256.
+        assert client.execute_command('CF.RESERVE myfilter 1000 BUCKETSIZE 4 MAXITERATIONS 20 EXPANSION 2') == b'OK'
+        reserved = info()
+        assert reserved == {
+            b'Size': reserved[b'Size'],
+            b'Number of buckets': 256,
+            b'Number of items inserted': 0,
+            b'Number of items deleted': 0,
+            b'Number of filters': 1,
+            b'Bucket size': 4,
+            b'Max iterations': 20,
+            b'Expansion rate': 2,
+        }
 
         # Add items
         num_items = 20
         for i in range(num_items):
-            client.execute_command(f'CF.ADD myfilter item_{i}')
+            assert client.execute_command(f'CF.ADD myfilter item_{i}') == 1
+        added = info()
+        assert added == {**reserved, b'Number of items inserted': num_items}
 
-        # Get info
-        info = client.execute_command('CF.INFO myfilter')
-        # Info should show items were added
-        # Note: Exact format depends on implementation
-        assert info is not None
+        # Delete some: the inserted count drops and the deleted count rises.
+        for i in range(5):
+            assert client.execute_command(f'CF.DEL myfilter item_{i}') == 1
+        assert client.execute_command('CF.DEL myfilter never_added') == 0
+        deleted = info()
+        assert deleted == {**reserved, b'Number of items inserted': num_items - 5,
+                           b'Number of items deleted': 5}
+
+        # Grow past the 1024 slots of the first filter: a second filter of
+        # 2000 capacity (512 buckets) appears and Size grows by more than its slots.
+        total = num_items - 5
+        for i in range(num_items, num_items + 1100):
+            total += client.execute_command(f'CF.ADD myfilter item_{i}')
+        scaled = info()
+        assert total == num_items - 5 + 1100
+        assert scaled[b'Number of items inserted'] == total
+        assert scaled[b'Number of filters'] == 2
+        assert scaled[b'Number of buckets'] == 256 + 512
+        assert scaled[b'Size'] > reserved[b'Size'] + 512 * 4
 
     def test_duplicate_after_scaling_needs_two_deletes(self):
         client = self.server.get_new_client()

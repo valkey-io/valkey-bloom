@@ -162,11 +162,9 @@ class TestCuckooReplication(ReplicationTestCase):
         """Test that replica refuses write operations"""
         self.setup_replication(num_replicas=1)
 
-        try:
+        with pytest.raises(ResponseError, match="^You can't write against a read only replica"):
             self.replicas[0].client.execute_command('CF.ADD', 'readonlyTest', 'item1')
-            assert False, "Expected READONLY error"
-        except ResponseError as e:
-            assert 'READONLY' in str(e) or 'replica' in str(e).lower()
+        assert not self.replicas[0].client.exists('readonlyTest')
 
     def test_bulk_operations_replication(self):
         """Test that bulk operations replicate correctly"""
@@ -334,7 +332,8 @@ class TestCuckooReplication(ReplicationTestCase):
         for i in range(1000):
             try:
                 c.execute_command('CF.ADD', 'cached', f'item:{i}')
-            except ResponseError:
+            except ResponseError as error:
+                assert str(error) == 'operation exceeds cuckoo object memory limit'
                 break
         else:
             assert False, 'Expected an eviction failure'
@@ -357,16 +356,26 @@ class TestCuckooReplication(ReplicationTestCase):
         for item in range(80, 1000):
             try:
                 c.execute_command('CF.ADD', 'cached-old', item.to_bytes(8, 'little'))
-            except ResponseError:
+            except ResponseError as error:
+                assert str(error) == 'operation exceeds cuckoo object memory limit'
                 break
         else:
             assert False, 'Expected an eviction failure'
         for item in range(32):
-            c.execute_command('CF.DEL', 'cached-old', item.to_bytes(8, 'little'))
+            assert c.execute_command('CF.DEL', 'cached-old', item.to_bytes(8, 'little')) == 1
+        remaining = c.execute_command('CF.INFO', 'cached-old', 'Number of items inserted')
+        added = 0
         for item in range(1000, 2000):
             try:
-                c.execute_command('CF.ADD', 'cached-old', item.to_bytes(8, 'little'))
-            except ResponseError:
-                pass
+                added += c.execute_command('CF.ADD', 'cached-old', item.to_bytes(8, 'little'))
+            except ResponseError as error:
+                # Scaling is capped by the memory limit; nothing else may fail.
+                assert str(error) == 'operation exceeds cuckoo object memory limit'
+        # The freed slots must be reused, otherwise the DUMP comparison is vacuous.
+        assert added > 0
+        info = c.execute_command('CF.INFO', 'cached-old')
+        info = dict(zip(info[::2], info[1::2]))
+        assert info[b'Number of items inserted'] == remaining + added
+        assert info[b'Size'] == size
         self.waitForReplicaToSyncUp(self.replicas[0])
         assert c.dump('cached-old') == self.replicas[0].client.dump('cached-old')

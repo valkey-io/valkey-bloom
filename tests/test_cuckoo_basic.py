@@ -49,9 +49,9 @@ class TestCuckooBasic(CuckooTestCase):
         client = self.server.get_new_client()
         # Count functionality - unique to cuckoo filters
         assert client.execute_command('CF.ADD filter item1') == 1
-        # Count should be at least 1
+        # One add stores exactly one fingerprint.
         count = client.execute_command('CF.COUNT filter item1')
-        assert count >= 1
+        assert count == 1
 
         # Non-existent item should have count 0
         count = client.execute_command('CF.COUNT filter nonexistent')
@@ -114,31 +114,36 @@ class TestCuckooBasic(CuckooTestCase):
         # CF.RESERVE with default parameters
         assert client.execute_command('CF.RESERVE filter 1000') == b'OK'
         info_result = client.execute_command('CF.INFO filter')
-        # Info should return array with capacity info
-        assert b'Capacity' in info_result or b'Number of buckets' in info_result
+        info = dict(zip(info_result[::2], info_result[1::2]))
+        bucket_size = int(client.config_get('bf.cuckoo-bucket-size')['bf.cuckoo-bucket-size'])
+        # Capacity 1000 rounds up to a power-of-two bucket count.
+        assert info[b'Number of buckets'] == 1 << (-(-1000 // bucket_size) - 1).bit_length()
+        assert info[b'Bucket size'] == bucket_size
+        assert info[b'Number of filters'] == 1
+        assert info[b'Number of items inserted'] == 0
 
         # Try to reserve again - should fail (key exists)
-        try:
+        before = client.dump('filter')
+        with pytest.raises(ResponseError, match='^item exists$'):
             client.execute_command('CF.RESERVE filter 1000')
-            assert False, "Should have raised error for existing key"
-        except ResponseError as e:
-            assert "exists" in str(e).lower()
+        assert client.dump('filter') == before
 
     def test_reserve_with_options(self):
         client = self.server.get_new_client()
         # CF.RESERVE with bucket size and max iterations
         assert client.execute_command('CF.RESERVE filter 1000 BUCKETSIZE 2 MAXITERATIONS 500') == b'OK'
+        assert client.execute_command('CF.INFO', 'filter', 'Bucket size') == 2
+        assert client.execute_command('CF.INFO', 'filter', 'Max iterations') == 500
+        assert client.execute_command('CF.INFO', 'filter', 'Number of buckets') == 512
         assert client.execute_command('CF.ADD filter item1') == 1
         assert client.execute_command('CF.EXISTS filter item1') == 1
 
     def test_insert_with_nocreate(self):
         client = self.server.get_new_client()
         # CF.INSERT with NOCREATE should fail if filter doesn't exist
-        try:
+        with pytest.raises(ResponseError, match='^not found$'):
             client.execute_command('CF.INSERT filter NOCREATE ITEMS item1')
-            assert False, "Should have raised error for non-existent filter"
-        except ResponseError as e:
-            assert "not found" in str(e).lower() or "does not exist" in str(e).lower()
+        assert not client.exists('filter')
 
     def test_insert_auto_create(self):
         client = self.server.get_new_client()
@@ -156,9 +161,14 @@ class TestCuckooBasic(CuckooTestCase):
         client = self.server.get_new_client()
         # CF.INSERT with custom capacity
         result = client.execute_command('CF.INSERT filter CAPACITY 500 ITEMS item1 item2')
-        assert len(result) == 2
+        assert result == [1, 1]
         info_result = client.execute_command('CF.INFO filter')
-        assert info_result is not None
+        info = dict(zip(info_result[::2], info_result[1::2]))
+        bucket_size = int(client.config_get('bf.cuckoo-bucket-size')['bf.cuckoo-bucket-size'])
+        # The filter was sized for CAPACITY 500, not the default capacity.
+        assert info[b'Number of buckets'] == 1 << (-(-500 // bucket_size) - 1).bit_length()
+        assert info[b'Number of items inserted'] == 2
+        assert info[b'Number of filters'] == 1
 
     def test_insertnx(self):
         client = self.server.get_new_client()

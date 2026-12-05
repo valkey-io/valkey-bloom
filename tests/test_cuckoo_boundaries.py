@@ -52,7 +52,8 @@ class TestCuckooBoundaries(CuckooTestCase):
                 assert client.config_set(name, valid)
                 assert int(client.config_get(name)[name]) == valid
                 for invalid in [minimum - 1, maximum + 1]:
-                    with pytest.raises(ResponseError):
+                    with pytest.raises(ResponseError, match=rf"argument must be between "
+                                       rf"{minimum} and {maximum} inclusive$"):
                         client.config_set(name, invalid)
                     assert int(client.config_get(name)[name]) == valid
         finally:
