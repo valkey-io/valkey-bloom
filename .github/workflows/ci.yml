@@ -85,7 +85,7 @@ jobs:
         mv valkey-test-framework/src/* ${{ env.TEST_FRAMEWORK_DIR }}/
         rm -rf valkey-test-framework
     - name: Set up Python
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@v5
       with:
         python-version: '3.x'
     - name: Install dependencies
@@ -121,21 +121,25 @@ jobs:
         - name: valkey_8_0
           features: valkey_8_0,enable-system-alloc
     env:
+      # -Zsanitizer is a nightly-only flag. Pin a dated nightly so that this job
+      # changes only when the date here is bumped, not when an upstream nightly
+      # regresses. Bump it deliberately and re-run the job when updating.
+      RUST_TOOLCHAIN: nightly-2026-12-01
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       RUSTFLAGS: -Zsanitizer=address
       CARGO_TARGET_DIR: target/rust-asan
     steps:
     - uses: actions/checkout@v4
-    - name: Install Rust nightly
-      run: rustup toolchain install nightly --profile minimal
+    - name: Install pinned Rust nightly
+      run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
     - name: Run Rust tests with address and leak detection
       shell: bash
       run: |
         mkdir -p sanitizer-results
-        rust_target=$(rustc +nightly -vV | sed -n 's/^host: //p')
+        rust_target=$(rustc +"$RUST_TOOLCHAIN" -vV | sed -n 's/^host: //p')
         # An explicit target keeps sanitizer flags off host build scripts and macros.
         set +e
-        cargo +nightly test --target "$rust_target" --features "${{ matrix.features }}" -- --nocapture 2>&1 | tee sanitizer-results/rust-asan.log
+        cargo +"$RUST_TOOLCHAIN" test --target "$rust_target" --features "${{ matrix.features }}" -- --nocapture 2>&1 | tee sanitizer-results/rust-asan.log
         TEST_STATUS=${PIPESTATUS[0]}
         set -e
 
@@ -196,7 +200,7 @@ jobs:
         mv valkey-test-framework/src/* ${{ env.TEST_FRAMEWORK_DIR }}/
         rm -rf valkey-test-framework
     - name: Set up Python
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@v5
       with:
         python-version: '3.x'
     - name: Install dependencies
