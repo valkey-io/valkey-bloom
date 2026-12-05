@@ -11,6 +11,34 @@ collisions can match an item that was never inserted.
 
 See [command definitions](../src/commands) for syntax and options.
 
+## Bucket size and false positives
+
+A fingerprint is one byte and one byte value marks an empty slot, so 255
+fingerprint values remain. A lookup compares the item's fingerprint with up to
+2 × B stored fingerprints, where B is `BUCKETSIZE`: the slots of its two candidate
+buckets. For one subfilter with load α (stored fingerprints divided by slots),
+the false positive rate is about
+
+    1 − (254/255)^(2 × B × α)  ≈  2 × B × α / 255 when small
+
+A larger bucket lets the filter fill more slots before it reports full, but the
+false positive rate grows with B. `BUCKETSIZE` and `bf.cuckoo-bucket-size` accept
+1 to 255, the same range as RedisBloom's `CF.RESERVE`; the default is 4. Sizes
+above 8 trade much more accuracy for little extra fill.
+
+Measured on one non-scaling subfilter (`EXPANSION 0`, capacity 65,536), filled
+until insertion failed, with 2,000,000 lookups of items never inserted:
+
+| B | Load, `MAXITERATIONS 20` | False positives | Load, `MAXITERATIONS 500` | False positives |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 32.7% | 0.26% | 35.9% | 0.29% |
+| 2 | 64.9% | 1.02% | 87.4% | 1.37% |
+| 4 | 78.5% | 2.45% | 96.2% | 2.99% |
+| 8 | 91.2% | 5.57% | 99.3% | 6.05% |
+| 16 | 92.1% | 10.97% | 99.6% | 11.82% |
+| 64 | 97.3% | 38.65% | 100.0% | 39.42% |
+| 255 | 99.3% | 86.15% | 100.0% | 86.33% |
+
 ## Scaling
 
 Insertion checks free candidate slots in every subfilter, newest first, then

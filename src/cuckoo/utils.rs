@@ -51,6 +51,9 @@ pub const FAILED_TO_SET_FILTER: &str = "ERR failed to set cuckoo filter";
 pub const CUCKOO_NUM_FILTERS_PER_OBJECT_LIMIT_MAX: i32 = 1024;
 
 pub const MIN_BUCKET_SIZE: usize = 1;
+/// Same range as RedisBloom's `CF.RESERVE ... BUCKETSIZE`. Fingerprints are one
+/// byte, so each slot per bucket adds about 2/255 to the false positive rate of
+/// a full subfilter; see docs/cuckoo.md.
 pub const MAX_BUCKET_SIZE: usize = 255;
 
 #[derive(Debug, PartialEq)]
@@ -1130,6 +1133,37 @@ mod tests {
         assert_eq!(object.num_items(), 2);
         object.delete_item(&first).unwrap();
         assert!(object.item_exists(&collision));
+    }
+
+    /// docs/cuckoo.md documents the false positive rate of one full subfilter
+    /// as 1 - (254/255)^(2 * B * load): 255 one-byte fingerprint values are
+    /// compared against up to 2 * B slots. Keep the docs and the code in step.
+    #[test]
+    fn false_positive_rate_follows_bucket_size() {
+        for (bucket_size, expected_percent) in [(1, 0.35), (4, 2.5), (16, 11.0), (255, 86.0)] {
+            let mut object = CuckooObject::new_reserved(1 << 14, bucket_size, 20, 0, false)
+                .expect("valid parameters");
+            let mut item = 0_u64;
+            while object.add_item(&item.to_le_bytes(), false).is_ok() {
+                item += 1;
+            }
+            let slots = object.filters()[0].bucket_count() * bucket_size;
+            let load = object.num_items() as f64 / slots as f64;
+            let model = 1.0 - (254.0_f64 / 255.0).powf(2.0 * bucket_size as f64 * load);
+            let queries = 200_000_u64;
+            let hits = (0..queries)
+                .filter(|q| object.item_exists(&(u64::MAX - q).to_le_bytes()))
+                .count();
+            let measured = hits as f64 / queries as f64;
+            assert!(
+                (measured - model).abs() <= 0.1 * model + 0.001,
+                "bucket size {bucket_size}: measured {measured}, model {model}"
+            );
+            assert!(
+                (measured * 100.0 - expected_percent).abs() <= 0.2 * expected_percent,
+                "bucket size {bucket_size}: measured {measured}"
+            );
+        }
     }
 
     #[test]

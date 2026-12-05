@@ -29,6 +29,7 @@
                 "name": "bucketsize",
                 "type": "integer",
                 "token": "BUCKETSIZE",
+                "summary": "Fingerprint slots per bucket, 1 to 255. Fingerprints are one byte, so false positives grow with bucket size: about 3% at 4, 12% at 16 and 86% at 255 for a full subfilter.",
                 "optional": true
             },
             {

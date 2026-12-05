@@ -65,6 +65,10 @@ pub const CUCKOO_CAPACITY_DEFAULT: i64 = 1000;
 pub const CUCKOO_CAPACITY_MIN: i64 = 1;
 pub const CUCKOO_CAPACITY_MAX: i64 = 1 << 32;
 
+/// `bf.cuckoo-bucket-size`. Each slot holds a one-byte fingerprint, so a full
+/// subfilter has a false positive rate of about 1 - (254/255)^(2 * bucket size),
+/// close to 2 * bucket size / 255 for small sizes (measured: 4 -> 3%, 16 -> 12%,
+/// 255 -> 86%). See docs/cuckoo.md.
 pub const CUCKOO_BUCKET_SIZE_DEFAULT: i64 = 4;
 pub const CUCKOO_BUCKET_SIZE_MIN: i64 = 1;
 pub const CUCKOO_BUCKET_SIZE_MAX: i64 = 255;
