@@ -45,7 +45,7 @@ pub unsafe extern "C" fn cuckoo_aof_rewrite(
     value: *mut c_void,
 ) {
     let cuckoo_obj = &*value.cast::<CuckooObject>();
-    let hex = cuckoo_obj.encode_object();
+    let snapshot = cuckoo_obj.encode_object();
     let cmd = CString::new("CF.LOAD").unwrap();
     let fmt = CString::new("sb").unwrap();
     valkey_module::raw::RedisModule_EmitAOF.unwrap()(
@@ -53,8 +53,8 @@ pub unsafe extern "C" fn cuckoo_aof_rewrite(
         cmd.as_ptr(),
         fmt.as_ptr(),
         key,
-        hex.as_ptr().cast::<c_char>(),
-        hex.len(),
+        snapshot.as_ptr().cast::<c_char>(),
+        snapshot.len(),
     );
 }
 
