@@ -23,11 +23,13 @@ pub fn must_obey_client(ctx: &Context) -> bool {
 
     #[cfg(feature = "valkey_8_0")]
     {
-        // Valkey assigns CLIENT_ID_AOF (UINT64_MAX) to its AOF replay client.
-        // Identify that client directly; a server loading flag is not sufficient.
+        // Valkey 8.0 has no ValkeyModule_MustObeyClient, so emulate what it does on 8.1+:
+        // `c->id == CLIENT_ID_AOF || c->flag.primary`. The REPLICATED context flag is set
+        // from `flag.primary`, and Valkey gives its AOF replay client the reserved ID
+        // CLIENT_ID_AOF (UINT64_MAX). This applies to both Bloom and Cuckoo commands, so
+        // AOF replay skips the size limit checks on 8.0 as it does on 8.1+.
         ctx.get_flags()
             .contains(valkey_module::ContextFlags::REPLICATED)
-            || unsafe { valkey_module::raw::RedisModule_GetClientId.unwrap()(ctx.get_raw()) }
-                == u64::MAX
+            || ctx.get_client_id() == u64::MAX
     }
 }
