@@ -16,7 +16,14 @@ valkey-module = { version = "0.2", features = ["min-valkey-compatibility-version
 valkey-module-macros = "0"
 linkme = "0"
 bloomfilter = { version = "3.0.1", features = ["serde"] }
+# Exact pins: valkey-cuckoo and the crates below produce the item hashes,
+# fingerprints, bucket indexes and eviction RNG stream that persisted (RDB/AOF)
+# and replicated Cuckoo state depends on. Cargo.lock is not committed, so these
+# pins are what keeps them fixed. Before changing any of them, run the Cuckoo
+# golden tests in src/cuckoo/utils.rs (deterministic_snapshot_fixture,
+# item_hash_fixture, eviction_rng_fixture); do not update their expected values.
 cuckoofilter = { package = "valkey-cuckoo", version = "=0.2.1" }
+byteorder = "=1.5.1"
 rand = "=0.8.8"
 rand_chacha = "=0.3.1"
 rand_core = "=0.6.4"

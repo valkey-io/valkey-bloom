@@ -1583,6 +1583,81 @@ mod tests {
         }
         assert!(filter.rng().get_word_pos() > position);
     }
+
+    // The bucket fixture above mixes item hashing and the eviction RNG. The two
+    // fixtures below pin each stream on its own, so a failure names the
+    // dependency that changed. Do not regenerate these values merely to
+    // accommodate a failing test: stored and replicated filters depend on them.
+    #[test]
+    fn item_hash_fixture() {
+        use std::hash::Hash;
+        // (item, SipHash-1-3 of the item, fingerprint, first index, alternate index)
+        let cases: [(&[u8], u64, u8, u32, u32); 4] = [
+            (b"", 13646096770106105413, 189, 1489477189, 3147988535),
+            (b"a", 13743199064115861684, 190, 4128987316, 890806889),
+            (b"deleted", 3396920855257989727, 47, 734315103, 1234009783),
+            // The top hash byte is 100, the empty-slot marker, so the
+            // fingerprint is bumped to 101.
+            (b"item:160", 7235540880755861410, 101, 1933911970, 980649985),
+        ];
+        for (item, raw, fp, i1, i2) in cases {
+            let mut hasher = FixedHasher::default();
+            item.hash(&mut hasher);
+            assert_eq!(
+                hasher.finish(),
+                raw,
+                "item hash changed for {item:?}: check siphasher"
+            );
+            assert_eq!(
+                format!("{:?}", ExternalFilter::hash_item(item)),
+                format!("ItemHash {{ fp: Fingerprint {{ data: [{fp}] }}, i1: {i1}, i2: {i2} }}"),
+                "fingerprint or bucket indexes changed for {item:?}: check valkey-cuckoo and byteorder"
+            );
+        }
+    }
+
+    #[test]
+    fn eviction_rng_fixture() {
+        use rand::{Rng, RngCore};
+        const RNG_CHANGED: &str =
+            "ChaCha8 stream changed: check rand_core, rand_chacha, ppv-lite86";
+        let mut rng = ChaCha8Rng::seed_from_u64(RNG_SEED);
+        let words: Vec<u32> = (0..4).map(|_| rng.next_u32()).collect();
+        assert_eq!(
+            words,
+            [962419617, 2928721845, 628724104, 4081401798],
+            "{RNG_CHANGED}"
+        );
+        // Snapshots restore the stream by seeking to the stored word position.
+        rng.set_word_pos(EXPECTED_RNG_WORD_POS);
+        let words: Vec<u32> = (0..4).map(|_| rng.next_u32()).collect();
+        assert_eq!(
+            words,
+            [447645411, 737713422, 850535679, 1907190256],
+            "{RNG_CHANGED}"
+        );
+
+        // Evictions draw a bool to pick the starting bucket ('1' = first
+        // index) and sample a u32 range to pick the slot. Pin both, and the
+        // number of words they consume, which the snapshot header stores.
+        const SAMPLING_CHANGED: &str = "rand sampling changed: check rand";
+        let mut rng = ChaCha8Rng::seed_from_u64(RNG_SEED);
+        let bools: String = (0..16)
+            .map(|_| if rng.gen::<bool>() { '1' } else { '0' })
+            .collect();
+        assert_eq!(bools, "0101100110100001", "{SAMPLING_CHANGED}");
+        assert_eq!(rng.get_word_pos(), 16, "{SAMPLING_CHANGED}");
+        for (bucket_size, expected, words) in [
+            (4, [3, 1, 1, 1, 1, 3, 3, 3, 2, 2, 2, 3, 2, 1, 2, 0], 35),
+            (3, [0, 2, 0, 2, 1, 1, 2, 0, 0, 2, 2, 2, 0, 1, 1, 1], 23),
+        ] {
+            let mut rng = ChaCha8Rng::seed_from_u64(RNG_SEED);
+            let slots: Vec<u32> = (0..16).map(|_| rng.gen_range(0..bucket_size)).collect();
+            assert_eq!(slots, expected, "{SAMPLING_CHANGED}");
+            assert_eq!(rng.get_word_pos(), words, "{SAMPLING_CHANGED}");
+        }
+    }
+
     #[test]
     fn failed_insertion_preserves_replication_after_reusing_old_filter() {
         let mut primary = CuckooObject::new_reserved(64, 4, 1, 2, false).unwrap();
