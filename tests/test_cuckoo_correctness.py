@@ -201,7 +201,8 @@ class TestCuckooCorrectness(CuckooTestCase):
         client = self.server.get_new_client()
 
         client.execute_command('CF.RESERVE', 'myfilter', 50, 'EXPANSION', 0)
-        slots = client.execute_command('CF.INFO', 'myfilter', 'Number of buckets') * 4
+        slots = (client.execute_command('CF.INFO', 'myfilter', 'Number of buckets')
+                 * client.execute_command('CF.INFO', 'myfilter', 'Bucket size'))
         inserted = []
         for i in range(slots + 1):
             before = client.execute_command('DEBUG', 'DIGEST-VALUE', 'myfilter')

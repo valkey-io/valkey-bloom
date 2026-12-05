@@ -158,10 +158,10 @@ class TestCuckooCommand(CuckooTestCase):
         assert client.dump('myfilter') == before
 
         # Reserve with options
-        assert client.execute_command('CF.RESERVE myfilter2 500 BUCKETSIZE 2 MAXITERATIONS 100 EXPANSION 2') == b'OK'
+        assert client.execute_command('CF.RESERVE myfilter2 500 BUCKETSIZE 4 MAXITERATIONS 100 EXPANSION 2') == b'OK'
         info = cf_info(client, 'myfilter2')
-        assert info[b'Number of buckets'] == bucket_count(500, 2) == 256
-        assert info[b'Bucket size'] == 2
+        assert info[b'Number of buckets'] == bucket_count(500, 4) == 128
+        assert info[b'Bucket size'] == 4
         assert info[b'Max iterations'] == 100
         assert info[b'Expansion rate'] == 2
         assert info[b'Number of filters'] == 1

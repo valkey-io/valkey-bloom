@@ -27,8 +27,8 @@ the false positive rate is about
 
 A larger bucket lets the filter fill more slots before it reports full, but the
 false positive rate grows with B. `BUCKETSIZE` and `bf.cuckoo-bucket-size` accept
-1 to 255, the same range as RedisBloom's `CF.RESERVE`; the default is 4. Sizes
-above 8 trade much more accuracy for little extra fill.
+1 to 255, the same range as RedisBloom's `CF.RESERVE`. The default is 2, the
+same as RedisBloom. Sizes above 8 trade much more accuracy for little extra fill.
 
 Measured on one non-scaling subfilter (`EXPANSION 0`, capacity 65,536), filled
 until insertion failed, with 2,000,000 lookups of items never inserted:
@@ -71,23 +71,25 @@ filters do not. Fewer, larger subfilters keep the rate lower. When the final ite
 count is not known in advance, reserve the object with `EXPANSION 2` or higher, or
 set `bf.cuckoo-expansion` for objects that `CF.ADD` and `CF.INSERT` create.
 
-Measured on a default object (capacity 1000, bucket size 4, max iterations 20)
+Measured on a default object (capacity 1000, bucket size 2, max iterations 20)
 with 20,000 items that were never inserted:
 
 | Items inserted | Subfilters (exp. 1) | FPR (exp. 1) | Subfilters (exp. 2) | FPR (exp. 2) |
 | ---: | ---: | ---: | ---: | ---: |
-| 900 | 1 | 2.6% | 1 | 2.6% |
-| 5,000 | 6 | 13.8% | 3 | 7.0% |
-| 20,000 | 20 | 46.1% | 5 | 12.2% |
-| 200,000 | 196 | 99.8% | 8 | 20.4% |
-| 1,000,000 | 977 | 100% | 11 | 26.0% |
-| 10,000,000 | — | — | 14 | 33.1% |
+| 900 | 2 | 1.5% | 2 | 1.3% |
+| 5,000 | 6 | 7.4% | 3 | 3.6% |
+| 20,000 | 21 | 26.3% | 5 | 6.0% |
+| 200,000 | 197 | 95.2% | 8 | 10.7% |
+| 1,000,000 | 978 | 100% | 11 | 13.8% |
+| 10,000,000 | — | — | 14 | 18.1% |
 
-With expansion 1 the object reaches 1,024 subfilters after 1,048,244 items.
+With expansion 1, insertion fails at the 1,024-subfilter limit after 1,047,614 items.
 With expansion 2 the next subfilter exceeds the default 128 MiB object limit
-after 55,086,221 items (16 subfilters, 38.1%). Reserve a capacity near the
-expected item count to keep one subfilter, or recreate an object that has scaled
-far past its initial capacity.
+after 47,792,404 items (16 subfilters, 21.1%). With the default bucket size 2
+and `MAXITERATIONS 20`, a subfilter scales at about 65% of its slots, so the
+900-item row already has two subfilters. To keep one subfilter, reserve about
+1.6 times the expected item count, or raise `MAXITERATIONS` or `BUCKETSIZE`.
+Recreate an object that has scaled far past its initial capacity.
 
 ## CF.INFO
 

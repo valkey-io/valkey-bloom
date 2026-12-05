@@ -1143,7 +1143,9 @@ mod tests {
     /// compared against up to 2 * B slots. Keep the docs and the code in step.
     #[test]
     fn false_positive_rate_follows_bucket_size() {
-        for (bucket_size, expected_percent) in [(1, 0.35), (4, 2.5), (16, 11.0), (255, 86.0)] {
+        for (bucket_size, expected_percent) in
+            [(1, 0.35), (2, 1.0), (4, 2.5), (16, 11.0), (255, 86.0)]
+        {
             let mut object = CuckooObject::new_reserved(1 << 14, bucket_size, 20, 0, false)
                 .expect("valid parameters");
             let mut item = 0_u64;

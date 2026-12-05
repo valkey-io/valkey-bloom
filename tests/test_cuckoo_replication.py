@@ -220,8 +220,8 @@ class TestCuckooReplication(ReplicationTestCase):
         self.setup_replication(num_replicas=1)
         replica = self.replicas[0].client
         for suffix, primary, secondary in [
-            ('capacity', 32, 128), ('bucket-size', 2, 8),
-            ('max-kicks', 20, 100), ('expansion', 2, 4),
+            ('capacity', 32, 128), ('bucket-size', 3, 8),
+            ('max-kicks', 30, 100), ('expansion', 2, 4),
         ]:
             self.client.config_set('bf.cuckoo-' + suffix, primary)
             replica.config_set('bf.cuckoo-' + suffix, secondary)

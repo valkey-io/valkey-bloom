@@ -131,10 +131,10 @@ class TestCuckooBasic(CuckooTestCase):
     def test_reserve_with_options(self):
         client = self.server.get_new_client()
         # CF.RESERVE with bucket size and max iterations
-        assert client.execute_command('CF.RESERVE filter 1000 BUCKETSIZE 2 MAXITERATIONS 500') == b'OK'
-        assert client.execute_command('CF.INFO', 'filter', 'Bucket size') == 2
+        assert client.execute_command('CF.RESERVE filter 1000 BUCKETSIZE 4 MAXITERATIONS 500') == b'OK'
+        assert client.execute_command('CF.INFO', 'filter', 'Bucket size') == 4
         assert client.execute_command('CF.INFO', 'filter', 'Max iterations') == 500
-        assert client.execute_command('CF.INFO', 'filter', 'Number of buckets') == 512
+        assert client.execute_command('CF.INFO', 'filter', 'Number of buckets') == 256
         assert client.execute_command('CF.ADD filter item1') == 1
         assert client.execute_command('CF.EXISTS filter item1') == 1
 
@@ -199,9 +199,10 @@ class TestCuckooBasic(CuckooTestCase):
         info_result = client.execute_command('CF.INFO filter')
         assert dict(zip(info_result[::2], info_result[1::2]))[b'Number of filters'] > 1
 
-    def test_default_expansion_matches_redisbloom(self):
+    def test_defaults_match_redisbloom(self):
         client = self.server.get_new_client()
         assert client.config_get('bf.cuckoo-expansion') == {'bf.cuckoo-expansion': '1'}
+        assert client.config_get('bf.cuckoo-bucket-size') == {'bf.cuckoo-bucket-size': '2'}
         client.execute_command('CF.RESERVE', 'reserved', 64)
         client.execute_command('CF.ADD', 'added', 'item')
         client.execute_command('CF.ADDNX', 'addednx', 'item')
@@ -209,6 +210,11 @@ class TestCuckooBasic(CuckooTestCase):
         client.execute_command('CF.INSERTNX', 'insertednx', 'ITEMS', 'item')
         for key in ['reserved', 'added', 'addednx', 'inserted', 'insertednx']:
             assert client.execute_command('CF.INFO', key, 'Expansion rate') == 1
+            assert client.execute_command('CF.INFO', key, 'Bucket size') == 2
+        # Implicit creation with capacity 1000 gives 512 buckets of 2 slots, the
+        # layout RedisBloom uses for its implicit capacity of 1024.
+        for key in ['added', 'addednx', 'inserted', 'insertednx']:
+            assert client.execute_command('CF.INFO', key, 'Number of buckets') == 512
 
         # The second subfilter has the same requested capacity as the first.
         client.execute_command('CF.RESERVE', 'size64', 64)
