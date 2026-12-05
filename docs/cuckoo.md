@@ -94,7 +94,7 @@ Field names are case insensitive; quote names containing spaces.
 
 | Field | Meaning |
 | --- | --- |
-| Size | Allocated object memory in bytes, including metadata |
+| Size | Allocated object memory in bytes, including metadata; the same after COPY, defrag, RDB load, `CF.LOAD` and on replicas |
 | Number of buckets | Total buckets across subfilters |
 | Number of items inserted | Currently stored fingerprints, including duplicates |
 | Number of items deleted | Lifetime successful deletions, capped at 2^63 − 1 |

@@ -166,9 +166,11 @@ impl CuckooObject {
         expansion: u32,
         bucket_size: usize,
         max_kicks: u32,
-        filters: Vec<Box<CuckooFilter>>,
+        mut filters: Vec<Box<CuckooFilter>>,
         num_deleted: u64,
     ) -> CuckooObject {
+        // Keep the pointer vector exact-length. See `compute_size`.
+        filters.shrink_to_fit();
         let cuckoo = CuckooObject {
             expansion,
             bucket_size,
@@ -244,6 +246,9 @@ impl CuckooObject {
         ));
         filter.add_hashed(hash, true)?;
         let before = self.cuckoo_object_memory_usage();
+        // Grow by exactly one slot instead of the amortized doubling of `push`,
+        // so that the capacity stays equal to the length. See `compute_size`.
+        self.filters.reserve_exact(1);
         self.filters.push(filter);
         crate::metrics::CUCKOO_OBJECT_TOTAL_MEMORY_BYTES.fetch_add(
             self.cuckoo_object_memory_usage() - before,
@@ -313,12 +318,20 @@ impl CuckooObject {
     }
 
     fn cuckoo_object_memory_usage(&self) -> usize {
-        CuckooObject::compute_size(self.filters.capacity())
+        debug_assert_eq!(self.filters.capacity(), self.filters.len());
+        CuckooObject::compute_size(self.filters.len())
     }
 
-    pub fn compute_size(filters_vec_capacity: usize) -> usize {
+    /// Size of the object and its pointer vector for `num_filters` subfilters.
+    ///
+    /// Every path that builds or changes the pointer vector (create, scaling,
+    /// COPY, RDB load, CF.LOAD and defrag) keeps its capacity equal to its
+    /// length. The reported size and the memory limit therefore depend only on
+    /// the number of subfilters, and not on the history of the object, so a
+    /// primary and its replica report the same size.
+    pub fn compute_size(num_filters: usize) -> usize {
         std::mem::size_of::<CuckooObject>()
-            + (filters_vec_capacity * std::mem::size_of::<Box<CuckooFilter>>())
+            + (num_filters * std::mem::size_of::<Box<CuckooFilter>>())
     }
 
     pub fn capacity(&self) -> i64 {
@@ -385,14 +398,10 @@ impl CuckooObject {
         bucket_size: usize,
         validate_size_limit: bool,
     ) -> bool {
-        let vector_growth = if self.filters.len() == self.filters.capacity() {
-            self.filters.capacity().max(4) * std::mem::size_of::<Box<CuckooFilter>>()
-        } else {
-            0
-        };
+        // Scaling adds the new subfilter and exactly one pointer slot.
         CuckooFilter::compute_size(new_capacity, bucket_size)
             .checked_add(self.memory_usage())
-            .and_then(|n| n.checked_add(vector_growth))
+            .and_then(|n| n.checked_add(std::mem::size_of::<Box<CuckooFilter>>()))
             .is_some_and(|bytes| !validate_size_limit || Self::validate_size(bytes))
     }
 
@@ -472,15 +481,10 @@ impl CuckooObject {
         }
         let fields @ [expansion, bucket_size, max_kicks, count, num_deleted] = header(&mut bytes)?;
         Self::validate_snapshot_header(fields)?;
-        // Inspect every subfilter before allocating bucket storage. Reserve the
-        // pointer-vector capacity produced by the previous incremental decoder.
-        let vector_capacity = if count == 1 {
-            1
-        } else {
-            (count as usize).next_power_of_two().max(4)
-        };
+        // Inspect every subfilter before allocating bucket storage.
+        let count = count as usize;
         let mut remaining = bytes;
-        let mut size = Self::compute_size(vector_capacity);
+        let mut size = Self::compute_size(count);
         for _ in 0..count {
             let fields = header(&mut remaining)?;
             let checked = CuckooFilter::validate_snapshot_header(fields, bucket_size as usize)?;
@@ -499,7 +503,7 @@ impl CuckooObject {
         if validate_size_limit && !Self::validate_size(size) {
             return Err(CuckooError::ExceedsMaxSize);
         }
-        let mut filters = Vec::with_capacity(vector_capacity);
+        let mut filters = Vec::with_capacity(count);
         for _ in 0..count {
             let fields = header(&mut bytes)?;
             let checked = CuckooFilter::validate_snapshot_header(fields, bucket_size as usize)?;
@@ -1289,6 +1293,112 @@ mod tests {
         configs::CUCKOO_MEMORY_LIMIT_PER_OBJECT.store(1_000_000, Ordering::Relaxed);
         original.add_item(b"growth is allowed again", true).unwrap();
         assert_eq!(original.num_filters(), 2);
+
+        // The scaling preflight is exact, and it gives the same result for the
+        // same logical object independently of how that object was built.
+        let mut scaled = CuckooObject::new_reserved(8, 4, 20, 2, false).unwrap();
+        let mut item = 0_u64;
+        while scaled.num_filters() < 3 {
+            scaled.add_item(&item.to_le_bytes(), false).unwrap();
+            item += 1;
+        }
+        let mut objects = same_object_by_every_path(&scaled);
+        objects.push(("scaling", scaled));
+        let mut rejected_at = Vec::new();
+        for (path, object) in &mut objects {
+            let new_capacity = object.filters.last().unwrap().capacity() * 2;
+            let grown = object.memory_usage()
+                + CuckooFilter::compute_size(new_capacity, 4)
+                + std::mem::size_of::<Box<CuckooFilter>>();
+            configs::CUCKOO_MEMORY_LIMIT_PER_OBJECT.store(grown as i64 - 1, Ordering::Relaxed);
+            let mut next = item;
+            let key = loop {
+                let key = next.to_le_bytes();
+                match object.add_item(&key, true) {
+                    Ok(_) => next += 1,
+                    Err(CuckooError::ExceedsMaxSize) => break key,
+                    Err(error) => panic!("{path}: {error:?}"),
+                }
+            };
+            assert_eq!(object.num_filters(), 3, "{path}");
+            rejected_at.push(next);
+            configs::CUCKOO_MEMORY_LIMIT_PER_OBJECT.store(grown as i64, Ordering::Relaxed);
+            object.add_item(&key, true).unwrap();
+            assert_eq!(object.num_filters(), 4, "{path}");
+            assert_eq!(object.memory_usage(), grown, "{path}");
+        }
+        assert!(
+            rejected_at.windows(2).all(|w| w[0] == w[1]),
+            "{rejected_at:?}"
+        );
+    }
+
+    /// Build the same logical object through the RDB load, CF.LOAD and COPY
+    /// paths. The defrag callback is checked in `cuckoo_defrag_tests.rs`.
+    fn same_object_by_every_path(object: &CuckooObject) -> Vec<(&'static str, CuckooObject)> {
+        // CF.LOAD and the AOF rewrite decode the snapshot.
+        let loaded = CuckooObject::decode_object(&object.encode_object(), false).unwrap();
+        // Like `load_from_rdb`, push each subfilter into a vector that starts
+        // with capacity 1, so that the vector capacity grows by doubling.
+        let mut filters = Vec::with_capacity(1);
+        for filter in object.filters() {
+            filters.push(Box::new(CuckooFilter::create_copy_from(filter)));
+        }
+        let rdb = CuckooObject::from_existing(
+            object.expansion(),
+            object.bucket_size(),
+            object.max_kicks(),
+            filters,
+            object.num_deleted,
+        );
+        // COPY.
+        let copied = CuckooObject::create_copy_from(object);
+        vec![("CF.LOAD", loaded), ("RDB load", rdb), ("COPY", copied)]
+    }
+
+    #[test]
+    fn memory_usage_depends_only_on_logical_state() {
+        let mut scaled = CuckooObject::new_reserved(8, 4, 20, 2, false).unwrap();
+        // Objects built from the 3-filter state, then scaled with the same items.
+        let mut followers: Vec<(&str, CuckooObject)> = Vec::new();
+        let mut item = 0_u64;
+        // The old accounting used the amortized vector growth 1 -> 4 -> 8 -> 16,
+        // so 1, 2, 3, 5 and 9 subfilters are the interesting lengths.
+        while scaled.num_filters() < 9 {
+            let key = item.to_le_bytes();
+            item += 1;
+            let num_filters = scaled.num_filters();
+            scaled.add_item(&key, false).unwrap();
+            for (path, follower) in &mut followers {
+                follower.add_item(&key, false).unwrap();
+                assert_eq!(follower.memory_usage(), scaled.memory_usage(), "{path}");
+            }
+            if scaled.num_filters() == num_filters {
+                continue;
+            }
+            let n = scaled.num_filters();
+            let buckets: usize = scaled.filters.iter().map(|f| f.number_of_bytes()).sum();
+            assert_eq!(
+                scaled.memory_usage(),
+                std::mem::size_of::<CuckooObject>()
+                    + n * std::mem::size_of::<Box<CuckooFilter>>()
+                    + buckets
+            );
+            // The reported size counts the real pointer-vector allocation.
+            assert_eq!(scaled.filters.capacity(), n);
+            for (path, other) in same_object_by_every_path(&scaled) {
+                assert_eq!(other.memory_usage(), scaled.memory_usage(), "{path}, {n}");
+                assert_eq!(other.filters.capacity(), n, "{path}, {n}");
+            }
+            if n == 3 {
+                followers = same_object_by_every_path(&scaled);
+            }
+        }
+        assert_eq!(followers.len(), 3);
+        for (path, follower) in &followers {
+            assert_eq!(follower.encode_object(), scaled.encode_object(), "{path}");
+            assert_eq!(follower.filters.capacity(), 9, "{path}");
+        }
     }
 
     #[test]

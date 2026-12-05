@@ -71,9 +71,8 @@ class TestCuckooDefrag(CuckooTestCase):
         assert attempts > 0
         assert after['bf_cuckoo_defrag_bucket_attempts'] > baseline['bf_cuckoo_defrag_bucket_attempts']
         assert client.execute_command('DEBUG', 'DIGEST-VALUE', *keys) == before
-        # Defrag may shrink the pointer vector. All logical CF.INFO fields persist.
-        info_after = client.execute_command('CF.INFO', keys[0])
-        assert info_after[2:] == info_before[2:]
+        # Defrag keeps every CF.INFO field, including Size, unchanged.
+        assert client.execute_command('CF.INFO', keys[0]) == info_before
         with client.pipeline(transaction=False) as pipe:
             for key in keys:
                 pipe.execute_command('CF.MEXISTS', key, *items)

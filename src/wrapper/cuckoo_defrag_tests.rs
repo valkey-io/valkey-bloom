@@ -134,20 +134,12 @@ unsafe fn digest(value: *mut c_void) -> Vec<DigestEntry> {
     trace
 }
 
-fn logical_info(object: &CuckooObject) -> [i64; 7] {
-    [
-        object
-            .filters()
-            .iter()
-            .map(|f| f.bucket_count() as i64)
-            .sum(),
-        object.num_items(),
-        object.num_deleted(),
-        object.num_filters() as i64,
-        object.bucket_size() as i64,
-        object.max_kicks() as i64,
-        object.expansion() as i64,
-    ]
+// Every CF.INFO field, including Size, computed by the production accessors.
+fn info(object: &CuckooObject) -> Vec<(&'static str, i64)> {
+    crate::cuckoo::command_handler::INFO_FIELDS
+        .iter()
+        .map(|(name, field)| (*name, field(object)))
+        .collect()
 }
 
 unsafe fn relocation_case(capacity: i64, delete_items: bool, move_allocations: bool) {
@@ -163,10 +155,9 @@ unsafe fn relocation_case(capacity: i64, delete_items: bool, move_allocations: b
             assert_eq!(original.delete_item(item.as_bytes()).unwrap(), 1);
         }
     }
-    // COPY gives an exact-length pointer vector; its own realloc is not the
-    // allocator operation under test. Server tests also cover vector shrinking.
-    let object = Box::new(CuckooObject::create_copy_from(&original));
-    drop(original);
+    // Scaling keeps the pointer vector exact-length, so defrag does not have
+    // to shrink it and the registered vector layout is its real allocation.
+    let object = Box::new(original);
     assert_eq!(object.filters().capacity(), object.num_filters());
     assert_eq!(object.num_filters() > 1, capacity == 8);
     let mut mover = Mover {
@@ -196,7 +187,11 @@ unsafe fn relocation_case(capacity: i64, delete_items: bool, move_allocations: b
     mover.register(owned.0.cast(), Layout::new::<CuckooObject>(), Kind::Object);
     let before = &*owned.0.cast::<CuckooObject>();
     let snapshot = before.encode_object();
-    let info = logical_info(before);
+    let info_before = info(before);
+    // RDB load, CF.LOAD and replicas build the object from this snapshot.
+    let restored = CuckooObject::decode_object(&snapshot, false).unwrap();
+    assert_eq!(info(&restored), info_before);
+    drop(restored);
     let membership: Vec<_> = items
         .iter()
         .map(|item| before.item_exists(item.as_bytes()))
@@ -218,7 +213,7 @@ unsafe fn relocation_case(capacity: i64, delete_items: bool, move_allocations: b
         assert_eq!(digest(owned.0), digest_before);
         let after = &*owned.0.cast::<CuckooObject>();
         assert_eq!(after.encode_object(), snapshot);
-        assert_eq!(logical_info(after), info);
+        assert_eq!(info(after), info_before);
         assert_eq!(
             items
                 .iter()

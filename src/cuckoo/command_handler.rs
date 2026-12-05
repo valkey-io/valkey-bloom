@@ -514,7 +514,7 @@ pub fn cuckoo_filter_reserve(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyRe
 
 // Keep response labels and accessors shared by full and single-field replies.
 type InfoField = (&'static str, fn(&CuckooObject) -> i64);
-const INFO_FIELDS: [InfoField; 8] = [
+pub(crate) const INFO_FIELDS: [InfoField; 8] = [
     ("Size", |c| c.memory_usage() as i64),
     ("Number of buckets", |c| {
         c.filters().iter().map(|f| f.bucket_count() as i64).sum()
