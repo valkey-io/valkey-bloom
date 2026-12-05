@@ -11,6 +11,10 @@ collisions can match an item that was never inserted.
 
 See [command definitions](../src/commands) for syntax and options.
 
+`CF.RESERVE`, `CF.INSERT` and `CF.INSERTNX` validate their options before they
+check the key, so an invalid option is reported even for an existing or wrong-type
+key. A repeated option uses its last value, as in `BF.INSERT`.
+
 ## Bucket size and false positives
 
 A fingerprint is one byte and one byte value marks an empty slot, so 255

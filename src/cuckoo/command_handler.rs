@@ -88,6 +88,9 @@ struct InsertOptions {
     nocreate: bool,
 }
 
+// Every option value is validated as it is parsed, before the key is opened, so an
+// invalid option is reported even for an existing or wrong-type key. A repeated
+// option is accepted and its last value is used. Both follow BF.INSERT.
 fn parse_insert_options(
     args: &[ValkeyString],
     start_idx: usize,
@@ -393,6 +396,9 @@ pub fn cuckoo_filter_insert(ctx: &Context, args: Vec<ValkeyString>, nx_mode: boo
 }
 
 /// Implements CF.RESERVE command.
+///
+/// Options are validated before the key is opened, as in BF.RESERVE. A repeated
+/// option uses its last value, as in BF.INSERT (BF.RESERVE takes one option only).
 pub fn cuckoo_filter_reserve(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
     let argc = args.len();
     if argc < 3 {
