@@ -3,10 +3,10 @@ use crate::cuckoo::data_type::CUCKOO_TYPE;
 use crate::cuckoo::utils::{
     self, CuckooObject, ADD_EVENT, BAD_BUCKET_SIZE, BAD_CAPACITY, BAD_EXPANSION,
     BAD_MAX_ITERATIONS, BUCKET_SIZE_ARG_REQUIRED, BUCKET_SIZE_OUT_OF_RANGE, CAPACITY_ARG_REQUIRED,
-    CAPACITY_MUST_BE_LARGER_THAN_ZERO, CAPACITY_OUT_OF_RANGE, CREATE_EVENT, DEL_EVENT,
-    EXPANSION_ARG_REQUIRED, FAILED_TO_SET_FILTER, INSERT_EVENT, ITEMS_KEYWORD_REQUIRED,
-    ITEM_EXISTS, LOAD_EVENT, MAX_ITERATIONS_ARG_REQUIRED, MAX_KICKS_OUT_OF_RANGE, NOT_FOUND,
-    NO_ITEMS_SPECIFIED, RESERVE_EVENT, UNKNOWN_OPTION, UNKNOWN_OPTION_OR_MISSING_ITEMS,
+    CAPACITY_MUST_BE_LARGER_THAN_ZERO, CAPACITY_OUT_OF_RANGE, DEL_EVENT, EXPANSION_ARG_REQUIRED,
+    FAILED_TO_SET_FILTER, INSERT_EVENT, ITEMS_KEYWORD_REQUIRED, ITEM_EXISTS, LOAD_EVENT,
+    MAX_ITERATIONS_ARG_REQUIRED, MAX_KICKS_OUT_OF_RANGE, NOT_FOUND, NO_ITEMS_SPECIFIED,
+    RESERVE_EVENT, UNKNOWN_OPTION, UNKNOWN_OPTION_OR_MISSING_ITEMS,
 };
 use crate::wrapper::must_obey_client;
 use std::sync::atomic::Ordering;
@@ -233,7 +233,8 @@ fn insert_items(
             .set_value(&CUCKOO_TYPE, cuckoo)
             .map_err(|_| ValkeyError::Str(FAILED_TO_SET_FILTER))?;
         replicate_creation(ctx, key_name, capacity, bucket_size, max_kicks, expansion);
-        ctx.notify_keyspace_event(NotifyEvent::MODULE, CREATE_EVENT, key_name);
+        // Replicas apply the CF.RESERVE above, so publish the event they publish.
+        ctx.notify_keyspace_event(NotifyEvent::GENERIC, RESERVE_EVENT, key_name);
         response
     };
     let changed = match &response {
@@ -250,7 +251,7 @@ fn insert_items(
             // Preserve CF.ADD/CF.ADDNX keyspace events on replicas.
             ctx.replicate_verbatim();
         }
-        ctx.notify_keyspace_event(NotifyEvent::MODULE, event, key_name);
+        ctx.notify_keyspace_event(NotifyEvent::GENERIC, event, key_name);
     }
     response
 }
@@ -308,7 +309,7 @@ pub fn cuckoo_filter_delete(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyRes
             Ok(deleted) => {
                 if deleted == 1 {
                     ctx.replicate_verbatim();
-                    ctx.notify_keyspace_event(NotifyEvent::MODULE, DEL_EVENT, key_name);
+                    ctx.notify_keyspace_event(NotifyEvent::GENERIC, DEL_EVENT, key_name);
                 }
                 Ok(ValkeyValue::Integer(deleted))
             }
@@ -503,7 +504,7 @@ pub fn cuckoo_filter_reserve(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyRe
                         max_kicks as u32,
                         expansion as u32,
                     );
-                    ctx.notify_keyspace_event(NotifyEvent::MODULE, RESERVE_EVENT, key_name);
+                    ctx.notify_keyspace_event(NotifyEvent::GENERIC, RESERVE_EVENT, key_name);
                     VALKEY_OK
                 }
                 Err(_) => Err(ValkeyError::Str(FAILED_TO_SET_FILTER)),
@@ -595,7 +596,7 @@ pub fn cuckoo_filter_load(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResul
     match filter_key.set_value(&CUCKOO_TYPE, cuckoo) {
         Ok(()) => {
             ctx.replicate_verbatim();
-            ctx.notify_keyspace_event(NotifyEvent::MODULE, LOAD_EVENT, key_name);
+            ctx.notify_keyspace_event(NotifyEvent::GENERIC, LOAD_EVENT, key_name);
             VALKEY_OK
         }
         Err(_) => Err(ValkeyError::Str(FAILED_TO_SET_FILTER)),

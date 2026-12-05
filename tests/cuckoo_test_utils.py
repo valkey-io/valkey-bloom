@@ -1,8 +1,9 @@
-"""Read actual CF.LOAD snapshots emitted by a command-format AOF rewrite."""
+"""Shared Cuckoo test helpers: AOF CF.LOAD snapshots and keyspace events."""
 
 from pathlib import Path
 
 import pytest
+from valkey import ResponseError
 from valkey_bloom_test_case import ValkeyBloomTestCaseBase
 
 from valkeytestframework.util.waiters import wait_for_equal
@@ -45,3 +46,79 @@ def rewrite_cuckoo_aof(client, server):
                 snapshots[args[1]] = args[2]
     assert snapshots, 'Rewritten AOF contains no CF.LOAD commands'
     return snapshots
+
+
+# notify-keyspace-events flags -> the pattern that receives Cuckoo events.
+# Cuckoo, like Bloom, publishes in the generic class ('g').
+CUCKOO_EVENT_PATTERNS = {
+    'Eg': '__keyevent@0__:cuckoo.*',
+    'Kg': '__keyspace@0__:*',
+}
+EVENTS_FENCE = b'cuckoo-events-fence'
+
+
+def subscribe_cuckoo_events(client, flags):
+    client.config_set('notify-keyspace-events', flags)
+    pubsub = client.pubsub()
+    pubsub.psubscribe(CUCKOO_EVENT_PATTERNS[flags])
+    assert pubsub.get_message(timeout=5)['type'] == 'psubscribe'
+    return pubsub
+
+
+def read_cuckoo_events(pubsub):
+    """Return the (event, key) pairs published so far, in order.
+
+    The server sends the PONG after every notification of the commands that
+    completed before the PING, so no sleep is needed.
+    """
+    pubsub.ping(EVENTS_FENCE)
+    events = []
+    while True:
+        message = pubsub.get_message(timeout=5)
+        assert message is not None, 'No PONG for the events fence'
+        if message['type'] == 'pong':
+            assert message['data'] == EVENTS_FENCE
+            return events
+        assert message['type'] == 'pmessage', message
+        prefix, _, suffix = message['channel'].partition(b':')
+        if prefix.startswith(b'__keyevent'):
+            events.append((suffix, message['data']))
+        else:
+            events.append((message['data'], suffix))
+
+
+def cuckoo_write_scenarios(snapshot):
+    """Write commands, their replies and the ordered events each publishes.
+
+    Implicit creation publishes cuckoo.reserve before the insertion event,
+    because the primary replicates it as CF.RESERVE followed by the insertion.
+    """
+    reserve, add, insert, delete, load = (
+        b'cuckoo.' + name for name in (b'reserve', b'add', b'insert', b'del', b'load'))
+    return [
+        (('CF.ADD', 'add', 'x'), 1, [(reserve, b'add'), (add, b'add')]),
+        (('CF.ADD', 'add', 'x'), 1, [(add, b'add')]),
+        (('CF.ADDNX', 'addnx', 'x'), 1, [(reserve, b'addnx'), (add, b'addnx')]),
+        (('CF.ADDNX', 'addnx', 'x'), 0, []),
+        (('CF.INSERT', 'insert', 'ITEMS', 'a', 'b'), [1, 1],
+         [(reserve, b'insert'), (insert, b'insert')]),
+        (('CF.INSERT', 'insert', 'NOCREATE', 'ITEMS', 'c'), [1], [(insert, b'insert')]),
+        (('CF.INSERT', 'missing', 'NOCREATE', 'ITEMS', 'c'), ResponseError, []),
+        (('CF.INSERTNX', 'insertnx', 'ITEMS', 'a', 'a'), [1, 0],
+         [(reserve, b'insertnx'), (insert, b'insertnx')]),
+        (('CF.INSERTNX', 'insertnx', 'ITEMS', 'a'), [0], []),
+        (('CF.RESERVE', 'reserve', 64), b'OK', [(reserve, b'reserve')]),
+        (('CF.RESERVE', 'reserve', 64), ResponseError, []),
+        (('CF.DEL', 'reserve', 'x'), 0, []),
+        (('CF.DEL', 'add', 'x'), 1, [(delete, b'add')]),
+        (('CF.LOAD', 'load', snapshot), b'OK', [(load, b'load')]),
+        (('CF.LOAD', 'load', snapshot), ResponseError, []),
+    ]
+
+
+def run_cuckoo_command(client, args, expected_reply):
+    if expected_reply is ResponseError:
+        with pytest.raises(ResponseError):
+            client.execute_command(*args)
+    else:
+        assert client.execute_command(*args) == expected_reply

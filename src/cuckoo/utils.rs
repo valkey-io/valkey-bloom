@@ -11,7 +11,6 @@ pub const CUCKOO_OBJECT_VERSION: u8 = 1;
 
 /// KeySpace Notification Events
 pub const ADD_EVENT: &str = "cuckoo.add";
-pub const CREATE_EVENT: &str = "cuckoo.create";
 pub const RESERVE_EVENT: &str = "cuckoo.reserve";
 pub const DEL_EVENT: &str = "cuckoo.del";
 pub const INSERT_EVENT: &str = "cuckoo.insert";
