@@ -119,7 +119,7 @@ def main():
     parser.add_argument('--sizes', type=positive_int, nargs='+', default=[10_000, 100_000, 1_000_000])
     parser.add_argument('--repeats', type=positive_int, default=3)
     parser.add_argument('--batch-size', type=positive_int, default=512)
-    parser.add_argument('--output', type=Path, default=Path('benchmarks/cuckoo-results.json'))
+    parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parent / 'cuckoo-results.json')
     args = parser.parse_args()
     clients = {'Valkey': valkey.Valkey.from_url(args.valkey_url),
                'ReBloom': valkey.Valkey.from_url(args.rebloom_url)}
