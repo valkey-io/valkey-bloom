@@ -33,17 +33,17 @@ def _slots(capacity, bucket_size):
 
 
 def _vec_capacity(num_filters):
-    # vec![filter] starts at capacity 1; Vec growth then doubles from 4.
-    if num_filters == 1:
-        return 1
-    return max(4, 1 << (num_filters - 1).bit_length())
+    # The module keeps the subfilter pointer vector exact-length on every path
+    # (scaling, RDB load, CF.LOAD, COPY, defrag), so its capacity is the count.
+    return num_filters
 
 
 def _struct_sizes(client):
     """Measure size_of::<CuckooObject>() and size_of::<CuckooFilter>().
 
     A one-slot filter has Size = object + pointer + filter + 1. Scaling it once
-    gives object + 4 pointers + 2 filters + 2, which separates the two.
+    gives object + 2 pointers + 2 filters + 2. With the pointer size known, the
+    two measurements separate the object and filter sizes.
     """
     client.execute_command('CF.RESERVE', 'calibrate', 1, 'BUCKETSIZE', 1, 'EXPANSION', 1)
     one = _cf_info_size(client, 'calibrate')
@@ -177,7 +177,7 @@ class TestCuckooMemoryScaling(CuckooTestCase):
         client.execute_command("DEL", "cf_bench")
 
     def test_memory_after_repeated_scaling(self):
-        """Exact Size after every scale-out, up to 6 filters (filters Vec capacity 1, 4, 8)."""
+        """Exact Size after every scale-out, up to 6 filters."""
         client = self.server.get_new_client()
         capacity = 16
         bucket_size = 4
