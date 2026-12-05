@@ -189,6 +189,28 @@ class TestCuckooBasic(CuckooTestCase):
         info_result = client.execute_command('CF.INFO filter')
         assert dict(zip(info_result[::2], info_result[1::2]))[b'Number of filters'] > 1
 
+    def test_default_expansion_doubles_subfilters(self):
+        client = self.server.get_new_client()
+        assert client.config_get('bf.cuckoo-expansion') == {'bf.cuckoo-expansion': '2'}
+        client.execute_command('CF.RESERVE', 'reserved', 64)
+        client.execute_command('CF.ADD', 'added', 'item')
+        client.execute_command('CF.ADDNX', 'addednx', 'item')
+        client.execute_command('CF.INSERT', 'inserted', 'ITEMS', 'item')
+        client.execute_command('CF.INSERTNX', 'insertednx', 'ITEMS', 'item')
+        for key in ['reserved', 'added', 'addednx', 'inserted', 'insertednx']:
+            assert client.execute_command('CF.INFO', key, 'Expansion rate') == 2
+
+        # The second subfilter has twice the requested capacity of the first.
+        client.execute_command('CF.RESERVE', 'size64', 64)
+        client.execute_command('CF.RESERVE', 'size128', 128)
+        expected = (client.execute_command('CF.INFO', 'size64', 'Number of buckets')
+                    + client.execute_command('CF.INFO', 'size128', 'Number of buckets'))
+        i = 0
+        while client.execute_command('CF.INFO', 'reserved', 'Number of filters') == 1:
+            client.execute_command('CF.ADD', 'reserved', f'item{i}')
+            i += 1
+        assert client.execute_command('CF.INFO', 'reserved', 'Number of buckets') == expected
+
     def test_non_scaling_filter_full(self):
         client = self.server.get_new_client()
         client.execute_command('CF.RESERVE', 'filter', 1, 'BUCKETSIZE', 4, 'EXPANSION', 0)

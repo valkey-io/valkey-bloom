@@ -204,6 +204,29 @@ class TestCuckooSaveRestore(CuckooTestCase):
         assert count1_after == 3
         assert count2_after == 1
 
+    def test_rdb_keeps_stored_expansion_after_default_changes(self):
+        """An object created under the former default (1) keeps it after restart."""
+        client = self.server.get_new_client()
+        client.config_set('bf.cuckoo-expansion', 1)
+        client.config_set('bf.cuckoo-capacity', 64)
+        client.execute_command('CF.ADD', 'old', 'item')
+        assert client.execute_command('CF.INFO', 'old', 'Expansion rate') == 1
+        before = client.dump('old')
+        client.save()
+        self.server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=True)
+        wait_for_equal(lambda: self.server.is_rdb_done_loading(), True)
+        client = self.server.get_new_client()
+        assert client.config_get('bf.cuckoo-expansion') == {'bf.cuckoo-expansion': '2'}
+        assert client.dump('old') == before
+        assert client.execute_command('CF.INFO', 'old', 'Expansion rate') == 1
+        first = client.execute_command('CF.INFO', 'old', 'Number of buckets')
+        i = 0
+        while client.execute_command('CF.INFO', 'old', 'Number of filters') == 1:
+            client.execute_command('CF.ADD', 'old', f'item{i}')
+            i += 1
+        # Growth uses the stored expansion, not the current default.
+        assert client.execute_command('CF.INFO', 'old', 'Number of buckets') == 2 * first
+
     def test_rdb_load_ignores_local_memory_limit(self):
         client = self.server.get_new_client()
         client.execute_command('CF.RESERVE', 'large', 1000000, 'BUCKETSIZE', 5)

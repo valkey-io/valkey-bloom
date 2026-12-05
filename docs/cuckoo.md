@@ -23,6 +23,38 @@ a requested capacity of 2^32 per subfilter and `bf.cuckoo-memory-usage-limit`.
 An unsuccessful insertion costs O(L + (F + I) × B), where L is item length,
 F is the subfilter count, I is `MAXITERATIONS` and B is bucket size.
 
+Each new subfilter requests the previous subfilter's capacity multiplied by the
+expansion rate. The default is `bf.cuckoo-expansion 2`; `CF.RESERVE ... EXPANSION`
+overrides it per object. `CF.ADD`, `CF.ADDNX`, `CF.INSERT` and `CF.INSERTNX` create
+objects with the configured default. Each object stores its expansion rate, so
+replication, RDB, AOF and `CF.LOAD` keep it when the default changes.
+
+### False positive rate grows with each subfilter
+
+Lookups check every subfilter, and every subfilter uses the same 8-bit
+fingerprints, so each subfilter adds its own false positive rate. Bloom filters
+tighten the error rate of each new subfilter (`bf.bloom-tightening-ratio`); Cuckoo
+filters do not. Fewer, larger subfilters keep the rate lower, which is why the
+default expansion is 2 and not 1. RedisBloom defaults `CF.RESERVE` to expansion 1.
+
+Measured on a default object (capacity 1000, bucket size 4, max iterations 20)
+with 20,000 items that were never inserted:
+
+| Items inserted | Subfilters (exp. 1) | FPR (exp. 1) | Subfilters (exp. 2) | FPR (exp. 2) |
+| ---: | ---: | ---: | ---: | ---: |
+| 900 | 1 | 2.6% | 1 | 2.6% |
+| 5,000 | 6 | 13.8% | 3 | 7.0% |
+| 20,000 | 20 | 46.1% | 5 | 12.2% |
+| 200,000 | 196 | 99.8% | 8 | 20.4% |
+| 1,000,000 | 977 | 100% | 11 | 26.0% |
+| 10,000,000 | — | — | 14 | 33.1% |
+
+With expansion 1 the object reaches 1,024 subfilters after 1,048,244 items.
+With expansion 2 the next subfilter exceeds the default 128 MiB object limit
+after 55,086,221 items (16 subfilters, 38.1%). Reserve a capacity near the
+expected item count to keep one subfilter, or recreate an object that has scaled
+far past its initial capacity.
+
 ## CF.INFO
 
 `CF.INFO key [field]` returns name/value pairs or one integer for the named field.
@@ -37,7 +69,7 @@ Field names are case insensitive; quote names containing spaces.
 | Number of filters | Subfilter count |
 | Bucket size | Fingerprint slots per bucket |
 | Max iterations | Maximum eviction attempts per insertion |
-| Expansion rate | Growth factor; 0 disables scaling |
+| Expansion rate | Growth factor (default 2); 0 disables scaling |
 
 ## Persistence and replication
 

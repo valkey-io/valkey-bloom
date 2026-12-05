@@ -73,7 +73,9 @@ pub const CUCKOO_MAX_KICKS_DEFAULT: i64 = 20;
 pub const CUCKOO_MAX_KICKS_MIN: i64 = 1;
 pub const CUCKOO_MAX_KICKS_MAX: i64 = 65535;
 
-pub const CUCKOO_EXPANSION_DEFAULT: i64 = 1;
+// Fingerprints do not tighten per subfilter, so the false positive rate
+// grows with the subfilter count. Doubling keeps that count logarithmic.
+pub const CUCKOO_EXPANSION_DEFAULT: i64 = 2;
 pub const CUCKOO_EXPANSION_MIN: u32 = 0;
 pub const CUCKOO_EXPANSION_MAX: u32 = 32768;
 
