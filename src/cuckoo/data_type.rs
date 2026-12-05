@@ -97,11 +97,23 @@ impl ValkeyDataType for CuckooObject {
         }
         let header @ [expansion, bucket_size, max_kicks, count, num_deleted] = load_header(rdb)?;
         CuckooObject::validate_snapshot_header(header).ok()?;
-        let mut filters = Vec::with_capacity(1);
+        let mut filters = Vec::with_capacity(count as usize);
+        // Sum the object size as subfilter headers are read and check it against the
+        // local limit before the bucket storage of each subfilter is allocated.
+        let mut object_size = CuckooObject::compute_size(count as usize);
         for _ in 0..count {
             let header =
                 CuckooFilter::validate_snapshot_header(load_header(rdb)?, bucket_size as usize)
                     .ok()?;
+            object_size = object_size
+                .checked_add(std::mem::size_of::<CuckooFilter>())?
+                .checked_add(header.bucket_bytes())?;
+            if !Self::validate_size(object_size) {
+                logging::log_warning(
+                    "Failed to restore cuckoo object: Object larger than the allowed memory limit.",
+                );
+                return None;
+            }
             let values =
                 load_bucket_chunks(header.bucket_bytes(), || raw::load_string_buffer(rdb).ok())?;
             let filter = CuckooFilter::from_snapshot(header, values, max_kicks as u32).ok()?;
@@ -114,14 +126,7 @@ impl ValkeyDataType for CuckooObject {
             filters,
             num_deleted,
         );
-        if !Self::validate_size(object.memory_usage()) {
-            logging::log_warning(format!(
-                "Loaded cuckoo object using {} bytes, exceeding local memory limit {}.",
-                object.memory_usage(),
-                crate::configs::CUCKOO_MEMORY_LIMIT_PER_OBJECT
-                    .load(std::sync::atomic::Ordering::Relaxed)
-            ));
-        }
+        debug_assert_eq!(object_size, object.memory_usage());
         Some(object)
     }
 

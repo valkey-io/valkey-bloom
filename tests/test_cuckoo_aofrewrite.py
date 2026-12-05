@@ -41,7 +41,10 @@ class TestCuckooAOFRewrite(CuckooTestCase):
         assert client.info('persistence')['aof_last_bgrewrite_status'] == 'ok'
 
         # Restart server to load from AOF
-        self.server.args['bf.cuckoo-memory-usage-limit'] = '1024'
+        if rdb_preamble == 'no':
+            # Command replay must obey the AOF client. An RDB preamble is loaded
+            # by the RDB callback, which enforces the local limit, as for Bloom.
+            self.server.args['bf.cuckoo-memory-usage-limit'] = '1024'
         self.server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=True)
         assert self.server.is_alive()
         wait_for_equal(lambda: self.server.get_new_client().info('persistence')['loading'], 0)

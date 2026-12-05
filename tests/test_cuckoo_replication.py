@@ -287,18 +287,28 @@ class TestCuckooReplication(ReplicationTestCase):
         self.waitForReplicaToSyncUp(self.replicas[0])
         assert c.dump('nx') == self.replicas[0].client.dump('nx')
 
-    def test_full_sync_ignores_replica_memory_limit(self):
+    def test_full_sync_rejects_object_over_replica_memory_limit(self):
+        # RDB load enforces the local limit, as for Bloom. A replica with a
+        # lower limit than a primary object needs cannot load the full sync
+        # payload and exits; the limits must match before replication starts.
         self.client.execute_command('CF.RESERVE', 'large', 1000000, 'BUCKETSIZE', 5)
         self.client.execute_command('CF.ADD', 'large', 'saved')
         self.args['bf.cuckoo-memory-usage-limit'] = '1024'
-        self.setup_replication(num_replicas=1)
-        replica = self.replicas[0].client
-        assert replica.dump('large') == self.client.dump('large')
-        self.client.execute_command('CF.ADD', 'large', 'next')
-        self.waitForReplicaToSyncUp(self.replicas[0])
-        assert replica.dump('large') == self.client.dump('large')
+        self.num_replicas = 1
+        self.replicas = []
+        self.create_replicas(1)
+        replica = self.replicas[0]
+        replica.start(connect_client=False)
+        logfile = os.path.join(self.testdir, replica.args['logfile'])
+        self.wait_for_logfile(
+            logfile, 'Failed to restore cuckoo object: Object larger than the allowed memory limit')
+        self.wait_for_logfile(logfile, 'Internal error in RDB')
+        replica.server.wait(timeout=30)
+        assert replica.server.poll() is not None
 
-    def test_replicated_restore_ignores_replica_memory_limit(self):
+    def test_replicated_restore_rejected_by_replica_memory_limit(self):
+        # A replicated RESTORE runs the same RDB load callback, so a replica
+        # with a lower limit rejects it and does not have the key.
         self.setup_replication(num_replicas=1)
         replica = self.replicas[0].client
         replica.config_set('bf.cuckoo-memory-usage-limit', 1024)
@@ -307,9 +317,13 @@ class TestCuckooReplication(ReplicationTestCase):
         dump = self.client.dump('source')
         self.client.delete('source')
         self.client.restore('restored', 0, dump)
+        self.client.set('after', 'restore')
         self.waitForReplicaToSyncUp(self.replicas[0])
-        assert replica.dump('restored') == dump
-        assert replica.execute_command('CF.EXISTS', 'restored', 'saved') == 1
+        assert self.client.dump('restored') == dump
+        assert replica.get('after') == b'restore'
+        assert not replica.exists('restored')
+        assert self.replicas[0].verify_string_in_logfile(
+            'Failed to restore cuckoo object: Object larger than the allowed memory limit.')
 
     def test_failed_eviction_then_raised_limit_replicates_identically(self):
         self.setup_replication(num_replicas=1)

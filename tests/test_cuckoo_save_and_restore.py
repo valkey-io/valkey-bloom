@@ -227,17 +227,28 @@ class TestCuckooSaveRestore(CuckooTestCase):
         # Growth uses the stored expansion, not the current default.
         assert client.execute_command('CF.INFO', 'old', 'Number of buckets') == 2 * first
 
-    def test_rdb_load_ignores_local_memory_limit(self):
+    def test_rdb_load_rejects_object_over_local_memory_limit(self):
         client = self.server.get_new_client()
         client.execute_command('CF.RESERVE', 'large', 1000000, 'BUCKETSIZE', 5)
         client.execute_command('CF.ADD', 'large', 'saved')
         before = client.dump('large')
         client.save()
-        client.config_set('bf.cuckoo-memory-usage-limit', 1024)
-        client.execute_command('DEBUG', 'RELOAD')
-        assert client.dump('large') == before
+        # As for Bloom, a server whose limit is lower than the saved object
+        # needs cannot load the RDB and does not start.
         self.server.args['bf.cuckoo-memory-usage-limit'] = '1024'
+        self.server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=False)
+        logfile = os.path.join(self.testdir, self.server.args['logfile'])
+        self.wait_for_logfile(
+            logfile, 'Failed to restore cuckoo object: Object larger than the allowed memory limit')
+        self.wait_for_logfile(logfile, 'Internal error in RDB')
+        # The server exits after running the RDB check; the file itself is valid,
+        # so the exit status is not checked.
+        self.server.server.wait(timeout=30)
+        assert self.server.server.poll() is not None
+        # The same RDB loads once the limit allows the object again.
+        del self.server.args['bf.cuckoo-memory-usage-limit']
         self.server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=True)
+        wait_for_equal(lambda: self.server.is_rdb_done_loading(), True)
         assert self.server.get_new_client().dump('large') == before
 
     def test_rdb_bucket_chunks_include_partial_last_chunk(self):

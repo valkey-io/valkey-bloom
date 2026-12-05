@@ -118,8 +118,10 @@ version byte followed by little-endian u64 fields:
 
 RDB stores the same metadata and splits bucket data into chunks of at most 1 MiB.
 `CF.LOAD` requires an absent key and checks the complete allocation size before
-allocating buckets. Local creation, growth and client `CF.LOAD` enforce the object
-memory limit; RDB loading, `RESTORE` and mandatory replication/AOF replay bypass it.
+allocating buckets. Local creation, growth, client `CF.LOAD`, RDB loading and
+`RESTORE` enforce the object memory limit; mandatory replication/AOF replay bypass it.
+RDB loading and `RESTORE` add each subfilter to the object size and check the
+limit before they allocate the buckets of that subfilter, the same as Bloom.
 This limit is not a cap on total server memory during restoration.
 
 With `aof-use-rdb-preamble no`, AOF rewrite writes each filter as one `CF.LOAD`
@@ -131,6 +133,18 @@ for that key. Tools that send AOF commands to a server over a client connection
 are subject to `proto-max-bulk-len` (default 512 MB) and get a protocol error for
 a larger snapshot. With the default `aof-use-rdb-preamble yes`, the rewrite uses
 the chunked RDB format and `CF.LOAD` is not used.
+
+The RDB load callback cannot tell a client `RESTORE` from a full sync or a
+startup load, so the limit applies to all of them, as it does for Bloom. If
+`bf.cuckoo-memory-usage-limit` on a server is lower than an object needs:
+
+- A restart from an RDB file, or from an AOF file with an RDB preamble, that
+  contains the object fails, and the server exits.
+- A replica cannot load the full sync payload, and the replica process exits.
+- A replica rejects a replicated `RESTORE` of the object and does not have the key.
+
+Set the limit on replicas and on restarted servers to at least the size of the
+largest Cuckoo object, as `CF.INFO key Size` shows it.
 
 ## Defragmentation and CI
 

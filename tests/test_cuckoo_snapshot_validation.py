@@ -97,16 +97,38 @@ class TestCuckooSnapshotValidation(CuckooTestCase):
         finally:
             client.execute_command('DEBUG', 'SET-SKIP-CHECKSUM-VALIDATION', 0)
 
-    def test_restore_ignores_local_memory_limit(self):
+    @pytest.mark.parametrize('capacities', [(1048576,), (524288, 524288)])
+    def test_restore_rejects_object_over_local_memory_limit(self, capacities):
         client = self.server.get_new_client()
-        client.execute_command('CF.RESERVE', 'source', 1000000, 'BUCKETSIZE', 5)
+        assert client.execute_command('CF.LOAD', 'source', empty_snapshot(capacities)) == b'OK'
         client.execute_command('CF.ADD', 'source', 'saved')
+        size = client.execute_command('CF.INFO', 'source', 'Size')
         dump = client.dump('source')
         client.delete('source')
-        client.config_set('bf.cuckoo-memory-usage-limit', 1024)
-        client.restore('restored', 0, dump)
-        assert client.dump('restored') == dump
-        assert client.execute_command('CF.EXISTS', 'restored', 'saved') == 1
+        metrics = client.info('modules')
+        original_limit = client.config_get('bf.cuckoo-memory-usage-limit')['bf.cuckoo-memory-usage-limit']
+        try:
+            # The limit covers object metadata, the subfilter pointer vector and
+            # every subfilter, the same as for CF.RESERVE, CF.INSERT and CF.LOAD.
+            for limit in [1024, size - 1]:
+                client.config_set('bf.cuckoo-memory-usage-limit', limit)
+                with pytest.raises(ResponseError, match='Bad data format'):
+                    client.restore('restored', 0, dump)
+                assert not client.exists('restored')
+                assert client.ping()
+                after = client.info('modules')
+                for name, value in metrics.items():
+                    if name.startswith('bf_cuckoo_') and 'defrag' not in name:
+                        assert after[name] == value, name
+            assert self.server.verify_string_in_logfile(
+                'Failed to restore cuckoo object: Object larger than the allowed memory limit.')
+            client.config_set('bf.cuckoo-memory-usage-limit', size)
+            client.restore('restored', 0, dump)
+            assert client.dump('restored') == dump
+            assert client.execute_command('CF.INFO', 'restored', 'Size') == size
+            assert client.execute_command('CF.EXISTS', 'restored', 'saved') == 1
+        finally:
+            client.config_set('bf.cuckoo-memory-usage-limit', original_limit)
 
     @pytest.mark.parametrize('capacities', [(1048576,), (524288, 524288)])
     def test_total_limit_includes_metadata_and_vector_capacity(self, capacities):
