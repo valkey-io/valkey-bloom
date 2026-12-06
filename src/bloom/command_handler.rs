@@ -863,17 +863,18 @@ pub fn bloom_filter_load(ctx: &Context, input_args: &[ValkeyString]) -> ValkeyRe
                     return Err(ValkeyError::Str(err.as_str()));
                 }
             };
-            let replicate_args = ReplicateArgs {
-                capacity: bloom.capacity(),
-                expansion: bloom.expansion(),
-                fp_rate: bloom.fp_rate(),
-                tightening_ratio: bloom.tightening_ratio(),
-                seed: bloom.seed(),
-                items: &input_args[idx..],
-            };
             match filter_key.set_value(&BLOOM_TYPE, bloom) {
                 Ok(_) => {
-                    replicate_and_notify_events(ctx, filter_name, false, true, replicate_args);
+                    // The payload is the whole bloom object, so the command is propagated as it was received.
+                    // Propagating it as a BF.INSERT with the object's properties, as is done for the commands
+                    // that create an empty object, would leave replicas and the AOF with an object that has
+                    // the same properties and none of the sub filters or items.
+                    ctx.replicate_verbatim();
+                    ctx.notify_keyspace_event(
+                        NotifyEvent::GENERIC,
+                        utils::RESERVE_EVENT,
+                        filter_name,
+                    );
                     VALKEY_OK
                 }
                 Err(_) => Err(ValkeyError::Str(utils::ERROR)),

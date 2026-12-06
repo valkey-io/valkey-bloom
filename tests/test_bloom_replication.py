@@ -1,6 +1,8 @@
+import glob
 import pytest, os
 from valkey import ResponseError
-from valkeytestframework.valkey_test_case import ReplicationTestCase
+from valkeytestframework.valkey_test_case import ReplicationTestCase, ValkeyAction
+from valkeytestframework.util.waiters import wait_for_equal
 from valkeytestframework.conftest import resource_port_tracker
 
 class TestBloomReplication(ReplicationTestCase):
@@ -392,3 +394,86 @@ class TestBloomReplication(ReplicationTestCase):
             assert False, "expected VALIDATESCALETO error on primary"
         except ResponseError as e:
             assert "VALIDATESCALETO" in str(e)
+
+    def bf_load_commands_in_aof(self, path):
+        """
+        Returns {key: payload} for the BF.LOAD commands in an AOF file that was written without an RDB preamble.
+        This is how the server serializes a bloom object as a command: for an AOF rewrite and, on Valkey 9.0
+        and later, for the snapshot of an atomic slot migration.
+        """
+        with open(path, 'rb') as aof:
+            data = aof.read()
+        commands = {}
+        pos = 0
+        while pos < len(data):
+            line_end = data.index(b'\r\n', pos)
+            if data[pos:pos + 1] != b'*':
+                # An annotation such as a timestamp.
+                pos = line_end + 2
+                continue
+            num_args = int(data[pos + 1:line_end])
+            pos = line_end + 2
+            args = []
+            for _ in range(num_args):
+                line_end = data.index(b'\r\n', pos)
+                length = int(data[pos + 1:line_end])
+                pos = line_end + 2
+                args.append(data[pos:pos + length])
+                pos += length + 2
+            if args[0].upper() == b'BF.LOAD':
+                commands[args[1]] = args[2]
+        return commands
+
+    def test_bf_load_replication(self):
+        """
+        BF.LOAD carries a whole bloom object. A replica of the node that executes it must end up with
+        the same object: every sub filter and every item, not only an object with the same properties.
+        """
+        if os.environ.get("VALKEY_EXTERNAL_SERVER", "false").lower() == "true":
+            pytest.skip("Reads the AOF file of a server that the test starts itself")
+        self.setup_replication(num_replicas=1)
+        replica = self.replicas[0].client
+        items = [f'item{i}' for i in range(60)]
+        # A bloom object that scaled out into several sub filters, a non scaling one and a default one.
+        assert self.client.execute_command('BF.RESERVE', 'scaled', '0.001', '5', 'EXPANSION', '2') == b'OK'
+        assert len(self.client.execute_command('BF.MADD', 'scaled', *items)) == len(items)
+        assert self.client.execute_command('BF.RESERVE', 'nonscaling', '0.01', '1000', 'NONSCALING') == b'OK'
+        assert len(self.client.execute_command('BF.MADD', 'nonscaling', *items)) == len(items)
+        assert self.client.execute_command('BF.ADD', 'default', 'item0') == 1
+        keys = ['scaled', 'nonscaling', 'default']
+        assert self.client.execute_command('BF.INFO', 'scaled', 'FILTERS') > 1
+        expected_digest = {key: self.client.execute_command('DEBUG', 'DIGEST-VALUE', key) for key in keys}
+        expected_shape = {key: [self.client.execute_command('BF.INFO', key, field) for field in ('ITEMS', 'FILTERS', 'CAPACITY')]
+                          for key in keys}
+
+        # Have the server write the objects as BF.LOAD commands, and take the payloads from the AOF.
+        self.client.config_set('aof-use-rdb-preamble', 'no')
+        self.client.config_set('appendonly', 'yes')
+        wait_for_equal(lambda: self.client.info('persistence')['aof_rewrite_in_progress'], 0, timeout=30)
+        self.client.bgrewriteaof()
+        self.server.wait_for_action_done(ValkeyAction.AOF_REWRITE)
+        aof_dir = os.path.join(self.testdir, self.server.args['appenddirname'])
+        base_files = glob.glob(os.path.join(aof_dir, '*.base.aof'))
+        assert len(base_files) == 1
+        payloads = self.bf_load_commands_in_aof(base_files[0])
+        assert sorted(payloads) == sorted(key.encode() for key in keys)
+        self.client.config_set('appendonly', 'no')
+
+        self.client.execute_command('FLUSHALL')
+        self.waitForReplicaToSyncUp(self.replicas[0])
+        assert replica.execute_command('DBSIZE') == 0
+        self.client.execute_command('CONFIG', 'RESETSTAT')
+        replica.execute_command('CONFIG', 'RESETSTAT')
+
+        for key in keys:
+            assert self.client.execute_command('BF.LOAD', key, payloads[key.encode()]) == b'OK'
+        self.waitForReplicaToSyncUp(self.replicas[0])
+        for node in (self.client, replica):
+            for key in keys:
+                assert node.execute_command('DEBUG', 'DIGEST-VALUE', key) == expected_digest[key]
+                assert [node.execute_command('BF.INFO', key, field) for field in ('ITEMS', 'FILTERS', 'CAPACITY')] == expected_shape[key]
+            assert node.execute_command('BF.MEXISTS', 'scaled', *items) == [1] * len(items)
+            assert node.execute_command('BF.MEXISTS', 'nonscaling', *items) == [1] * len(items)
+            assert node.execute_command('BF.EXISTS', 'default', 'item0') == 1
+        # The command is replicated as it was received.
+        self.validate_cmd_stats('BF.LOAD', 'BF.LOAD', len(keys), len(keys))
