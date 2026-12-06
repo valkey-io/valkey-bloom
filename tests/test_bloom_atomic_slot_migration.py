@@ -121,6 +121,14 @@ class TestBloomAtomicSlotMigration(ValkeyTestCase):
                 return int(line.split(":")[1])
         raise AssertionError("bf_bloom_total_memory_bytes is missing from INFO bf")
 
+    def absent_item(self, client, key, prefix):
+        """Returns an item that the bloom object reports as absent, so that adding it is a real write and returns 1."""
+        for n in range(100):
+            item = f"{prefix}:{n}"
+            if client.execute_command("BF.EXISTS", key, item) == 0:
+                return item
+        raise AssertionError(f"Every candidate item is reported as present in {key}")
+
     def load_bloom_objects(self, client):
         for i in range(NUM_FILTERS):
             key = f"filter:{i}"
@@ -162,14 +170,15 @@ class TestBloomAtomicSlotMigration(ValkeyTestCase):
             source.execute_command("BF.EXISTS", "filter:0", "item:0:0")
 
         # Bloom objects that arrived through a migration can be written to, and can be migrated again.
-        assert target.execute_command("BF.ADD", "filter:0", "added-after-migration") == 1
+        added = self.absent_item(target, "filter:0", "added-after-migration")
+        assert target.execute_command("BF.ADD", "filter:0", added) == 1
         expected_objects = self.bloom_objects(target)
         expected_metrics = self.bloom_metrics(target)
         self.migrate_all_slots(target, source)
         assert source.execute_command("DBSIZE") == NUM_FILTERS + 1
         assert self.bloom_objects(source) == expected_objects
         assert self.bloom_metrics(source) == expected_metrics
-        assert source.execute_command("BF.EXISTS", "filter:0", "added-after-migration") == 1
+        assert source.execute_command("BF.EXISTS", "filter:0", added) == 1
         wait_for_equal(lambda: self.bloom_metrics(target), empty_metrics, timeout=30)
         wait_for_equal(lambda: self.bloom_memory(target), 0, timeout=30)
 
@@ -182,17 +191,19 @@ class TestBloomAtomicSlotMigration(ValkeyTestCase):
         source.execute_command("DEBUG", "SLOTMIGRATION", "PREVENT-PAUSE", "1")
         assert source.execute_command("CLUSTER", "MIGRATESLOTS", "SLOTSRANGE", *ALL_SLOTS, "NODE", target_id) == b"OK"
         wait_for_true(lambda: self.migration_states(source)[0] == "waiting-to-pause", timeout=60)
-        assert source.execute_command("BF.ADD", "filter:0", "added-during-migration") == 1
+        added = self.absent_item(source, "filter:0", "added-during-migration")
+        assert source.execute_command("BF.ADD", "filter:0", added) == 1
         assert source.execute_command("BF.RESERVE", "reserved-during-migration", "0.01", "100") == b"OK"
-        assert source.execute_command("BF.MADD", "reserved-during-migration", "a", "b", "c") == [1, 1, 1]
+        assert len(source.execute_command("BF.MADD", "reserved-during-migration", "a", "b", "c")) == 3
+        expected_card = source.execute_command("BF.CARD", "reserved-during-migration")
         assert source.execute_command("DEL", "filter:1") == 1
         expected_metrics = self.bloom_metrics(source)
         source.execute_command("DEBUG", "SLOTMIGRATION", "PREVENT-PAUSE", "0")
         wait_for_true(lambda: self.migration_states(source)[0] == "success", timeout=60)
 
         wait_for_equal(lambda: target.execute_command("DBSIZE"), NUM_FILTERS + 1, timeout=30)
-        assert target.execute_command("BF.EXISTS", "filter:0", "added-during-migration") == 1
+        assert target.execute_command("BF.EXISTS", "filter:0", added) == 1
         assert target.execute_command("BF.MEXISTS", "reserved-during-migration", "a", "b", "c") == [1, 1, 1]
-        assert target.execute_command("BF.CARD", "reserved-during-migration") == 3
+        assert target.execute_command("BF.CARD", "reserved-during-migration") == expected_card
         assert target.execute_command("EXISTS", "filter:1") == 0
         assert self.bloom_metrics(target) == expected_metrics
