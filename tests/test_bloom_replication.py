@@ -1,8 +1,8 @@
 import glob
 import pytest, os
 from valkey import ResponseError
-from valkeytestframework.valkey_test_case import ReplicationTestCase, ValkeyAction
-from valkeytestframework.util.waiters import wait_for_equal
+from valkeytestframework.valkey_test_case import ReplicationTestCase
+from valkeytestframework.util.waiters import wait_for_true
 from valkeytestframework.conftest import resource_port_tracker
 
 class TestBloomReplication(ReplicationTestCase):
@@ -424,6 +424,19 @@ class TestBloomReplication(ReplicationTestCase):
                 commands[args[1]] = args[2]
         return commands
 
+    def wait_for_aof_rewrite(self):
+        """Waits until no AOF rewrite is running or scheduled, and checks that the last one succeeded."""
+        def no_rewrite_pending():
+            persistence = self.client.info('persistence')
+            return persistence['aof_rewrite_in_progress'] == 0 and persistence['aof_rewrite_scheduled'] == 0
+        wait_for_true(no_rewrite_pending, timeout=30)
+        assert self.client.info('persistence')['aof_last_bgrewrite_status'] == 'ok'
+
+    def wait_for_replica_offset(self, replica):
+        """Waits until the replica has applied everything the primary has propagated so far."""
+        primary_offset = self.client.info('replication')['master_repl_offset']
+        wait_for_true(lambda: replica.info('replication')['slave_repl_offset'] >= primary_offset, timeout=30)
+
     def test_bf_load_replication(self):
         """
         BF.LOAD carries a whole bloom object. A replica of the node that executes it must end up with
@@ -449,9 +462,9 @@ class TestBloomReplication(ReplicationTestCase):
         # Have the server write the objects as BF.LOAD commands, and take the payloads from the AOF.
         self.client.config_set('aof-use-rdb-preamble', 'no')
         self.client.config_set('appendonly', 'yes')
-        wait_for_equal(lambda: self.client.info('persistence')['aof_rewrite_in_progress'], 0, timeout=30)
+        self.wait_for_aof_rewrite()
         self.client.bgrewriteaof()
-        self.server.wait_for_action_done(ValkeyAction.AOF_REWRITE)
+        self.wait_for_aof_rewrite()
         aof_dir = os.path.join(self.testdir, self.server.args['appenddirname'])
         base_files = glob.glob(os.path.join(aof_dir, '*.base.aof'))
         assert len(base_files) == 1
@@ -460,14 +473,14 @@ class TestBloomReplication(ReplicationTestCase):
         self.client.config_set('appendonly', 'no')
 
         self.client.execute_command('FLUSHALL')
-        self.waitForReplicaToSyncUp(self.replicas[0])
+        self.wait_for_replica_offset(replica)
         assert replica.execute_command('DBSIZE') == 0
         self.client.execute_command('CONFIG', 'RESETSTAT')
         replica.execute_command('CONFIG', 'RESETSTAT')
 
         for key in keys:
             assert self.client.execute_command('BF.LOAD', key, payloads[key.encode()]) == b'OK'
-        self.waitForReplicaToSyncUp(self.replicas[0])
+        self.wait_for_replica_offset(replica)
         for node in (self.client, replica):
             for key in keys:
                 assert node.execute_command('DEBUG', 'DIGEST-VALUE', key) == expected_digest[key]

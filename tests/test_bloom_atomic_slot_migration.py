@@ -242,7 +242,7 @@ class TestBloomAtomicSlotMigration(ValkeyTestCase):
         assert source.execute_command("CLUSTER", "MIGRATESLOTS", "SLOTSRANGE", *ALL_SLOTS, "NODE", target_id) == b"OK"
         wait_for_true(lambda: self.migration_states(source)[0] == "waiting-to-pause", timeout=60)
         # The target has loaded the objects, and accounts for them, before it owns the slots.
-        assert self.bloom_metrics(target) == expected_metrics
+        wait_for_equal(lambda: self.bloom_metrics(target), expected_metrics, timeout=30)
         assert source.execute_command("CLUSTER", "CANCELSLOTMIGRATIONS") == b"OK"
         wait_for_true(lambda: self.migration_states(source)[0] not in ("waiting-to-pause", "success"), timeout=60)
         source.execute_command("DEBUG", "SLOTMIGRATION", "PREVENT-PAUSE", "0")
