@@ -27,10 +27,11 @@ pub const MODULE_RELEASE_STAGE: &str = "dev";
 const HANDLE_ATOMIC_SLOT_MIGRATION: ModuleOptions = ModuleOptions::from_bits_retain(1 << 5);
 
 fn initialize(ctx: &Context, _args: &[ValkeyString]) -> Status {
-    // Bloom objects are a plain data type: they are loaded and saved through the RDB callbacks and
-    // changed through replicated commands, and the module keeps nothing that depends on which slots
-    // this node owns. Keys that are loaded during an atomic slot migration, before the ownership of
-    // their slots is transferred, need no special handling.
+    // During an atomic slot migration the source sends each bloom object as a BF.LOAD command (the
+    // AOF rewrite callback), followed by the write commands that are replicated while the migration
+    // runs. The target executes them the way a replica executes the commands of its primary, before
+    // it owns the slots. The module keeps nothing that depends on which slots this node owns, so
+    // these keys need no special handling.
     ctx.set_module_options(ModuleOptions::HANDLE_IO_ERRORS | HANDLE_ATOMIC_SLOT_MIGRATION);
     let ver = ctx
         .get_server_version()

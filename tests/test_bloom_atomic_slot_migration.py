@@ -94,7 +94,7 @@ class TestBloomAtomicSlotMigration(ValkeyTestCase):
 
     def bloom_objects(self, client):
         """
-        Returns {key: (BF.INFO fields, [BF.MEXISTS reply for every item that was added])}.
+        Returns {key: (BF.INFO fields, [BF.MEXISTS reply for every item that was added], DEBUG DIGEST-VALUE)}.
         The Size field is left out: it is the memory allocated for the object, which can differ between
         the node that built the object and the node that received it.
         """
@@ -105,7 +105,8 @@ class TestBloomAtomicSlotMigration(ValkeyTestCase):
             info = client.execute_command("BF.INFO", key)
             fields = {_text(info[n]): info[n + 1] for n in range(0, len(info), 2)}
             del fields["Size"]
-            result[key] = (fields, client.execute_command("BF.MEXISTS", key, *items))
+            result[key] = (fields, client.execute_command("BF.MEXISTS", key, *items),
+                           client.execute_command("DEBUG", "DIGEST-VALUE", key))
         return result
 
     def bloom_metrics(self, client):
@@ -151,7 +152,7 @@ class TestBloomAtomicSlotMigration(ValkeyTestCase):
         expected_metrics = self.bloom_metrics(source)
         assert expected_metrics["bf_bloom_num_objects"] == NUM_FILTERS
         assert self.bloom_memory(target) == 0
-        for _, exists in expected_objects.values():
+        for _, exists, _ in expected_objects.values():
             assert exists == [1] * ITEMS_PER_FILTER
 
         self.migrate_all_slots(source, target)
@@ -206,4 +207,53 @@ class TestBloomAtomicSlotMigration(ValkeyTestCase):
         assert target.execute_command("BF.MEXISTS", "reserved-during-migration", "a", "b", "c") == [1, 1, 1]
         assert target.execute_command("BF.CARD", "reserved-during-migration") == expected_card
         assert target.execute_command("EXISTS", "filter:1") == 0
+        assert self.bloom_metrics(target) == expected_metrics
+
+    def test_atomic_slot_migration_to_a_target_with_aof(self):
+        """
+        The source sends every bloom object to the target as a BF.LOAD command. A target with AOF enabled
+        writes what that command propagates to its AOF, and must find the same objects when it loads the AOF.
+        """
+        (_, source, _), (_, target, _) = self.nodes
+        target.config_set("appendonly", "yes")
+        wait_for_equal(lambda: target.info("persistence")["aof_rewrite_in_progress"], 0, timeout=30)
+        self.load_bloom_objects(source)
+        expected_objects = self.bloom_objects(source)
+        expected_metrics = self.bloom_metrics(source)
+
+        self.migrate_all_slots(source, target)
+        assert self.bloom_objects(target) == expected_objects
+
+        assert target.execute_command("DEBUG", "LOADAOF") == b"OK"
+        assert target.execute_command("DBSIZE") == NUM_FILTERS + 1
+        assert self.bloom_objects(target) == expected_objects
+        assert self.bloom_metrics(target) == expected_metrics
+
+    def test_atomic_slot_migration_cancelled(self):
+        """A migration that is cancelled after the target loaded the bloom objects leaves nothing behind on the target."""
+        (_, source, _), (_, target, _) = self.nodes
+        empty_metrics = self.bloom_metrics(target)
+        self.load_bloom_objects(source)
+        expected_objects = self.bloom_objects(source)
+        expected_metrics = self.bloom_metrics(source)
+        target_id = _text(target.execute_command("CLUSTER", "MYID"))
+
+        source.execute_command("DEBUG", "SLOTMIGRATION", "PREVENT-PAUSE", "1")
+        assert source.execute_command("CLUSTER", "MIGRATESLOTS", "SLOTSRANGE", *ALL_SLOTS, "NODE", target_id) == b"OK"
+        wait_for_true(lambda: self.migration_states(source)[0] == "waiting-to-pause", timeout=60)
+        # The target has loaded the objects, and accounts for them, before it owns the slots.
+        assert self.bloom_metrics(target) == expected_metrics
+        assert source.execute_command("CLUSTER", "CANCELSLOTMIGRATIONS") == b"OK"
+        wait_for_true(lambda: self.migration_states(source)[0] not in ("waiting-to-pause", "success"), timeout=60)
+        source.execute_command("DEBUG", "SLOTMIGRATION", "PREVENT-PAUSE", "0")
+
+        wait_for_equal(lambda: target.execute_command("DBSIZE"), 0, timeout=30)
+        wait_for_equal(lambda: self.bloom_metrics(target), empty_metrics, timeout=30)
+        wait_for_equal(lambda: self.bloom_memory(target), 0, timeout=30)
+        assert self.bloom_objects(source) == expected_objects
+        assert self.bloom_metrics(source) == expected_metrics
+
+        # The same slots can be migrated afterwards.
+        self.migrate_all_slots(source, target)
+        assert self.bloom_objects(target) == expected_objects
         assert self.bloom_metrics(target) == expected_metrics
