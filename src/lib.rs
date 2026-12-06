@@ -21,8 +21,17 @@ pub const MODULE_VERSION: i32 = 999999;
 // When the version is released the status will be "ga".
 pub const MODULE_RELEASE_STAGE: &str = "dev";
 
+/// `VALKEYMODULE_OPTIONS_HANDLE_ATOMIC_SLOT_MIGRATION` from `valkeymodule.h` (Valkey 9.0 and later).
+/// The `valkey-module` crate names this option only when it is built for Valkey 9.0 as the minimum
+/// server version. This module also supports 8.x, where the server ignores the bit, so it is set by value.
+const HANDLE_ATOMIC_SLOT_MIGRATION: ModuleOptions = ModuleOptions::from_bits_retain(1 << 5);
+
 fn initialize(ctx: &Context, _args: &[ValkeyString]) -> Status {
-    ctx.set_module_options(ModuleOptions::HANDLE_IO_ERRORS);
+    // Bloom objects are a plain data type: they are loaded and saved through the RDB callbacks and
+    // changed through replicated commands, and the module keeps nothing that depends on which slots
+    // this node owns. Keys that are loaded during an atomic slot migration, before the ownership of
+    // their slots is transferred, need no special handling.
+    ctx.set_module_options(ModuleOptions::HANDLE_IO_ERRORS | HANDLE_ATOMIC_SLOT_MIGRATION);
     let ver = ctx
         .get_server_version()
         .expect("Unable to get server version!");
