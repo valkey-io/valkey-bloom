@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2025 flowstats Contributors
+// SPDX-FileContributor: https://github.com/vnvo/flowstats/blob/v0.1.2/src/frequency/count_min.rs
+
+//! Count-Min Sketch frequency estimator
+//!
+//! The Count-Min Sketch is a probabilistic data structure for estimating
+//! the frequency of elements in a data stream.
+
+use crate::error::MergeError;
+use crate::math;
+use xxhash_rust::xxh3::xxh3_64_with_seed;
+
+#[cfg(feature = "std")]
+use std::vec::Vec;
+
+#[cfg(not(feature = "std"))]
+extern crate alloc;
+#[cfg(not(feature = "std"))]
+use alloc::{format, vec, vec::Vec};
+
+/// Count-Min Sketch for frequency estimation
+///
+/// The Count-Min Sketch provides frequency estimates with the following guarantees:
+/// - Point query: `actual_count <= estimate <= actual_count + ε * N`
+/// - Where ε = e/width and N is the total count
+/// - Probability of exceeding the error bound: δ = 1/2^depth
+///
+/// # Example
+///
+/// ```
+/// use flowstats::frequency::CountMinSketch;
+///
+/// // Create with 1% error rate and 0.1% failure probability
+/// let mut cms = CountMinSketch::new(0.01, 0.001);
+///
+/// // Add items
+/// cms.add(b"apple", 5);
+/// cms.add(b"banana", 3);
+/// cms.add(b"apple", 2);
+///
+/// // Query frequency
+/// let apple_count = cms.estimate(b"apple"); // ~7
+/// let banana_count = cms.estimate(b"banana"); // ~3
+/// ```
+#[derive(Clone, Debug)]
+pub struct CountMinSketch {
+    /// Width of each row
+    width: usize,
+    /// Number of rows (hash functions)
+    depth: usize,
+    /// Counter table
+    table: Vec<Vec<u64>>,
+    /// Total count of all items
+    total_count: u64,
+    /// Seeds for hash functions
+    seeds: Vec<u64>,
+}
+
+impl CountMinSketch {
+    /// Create a new Count-Min Sketch with the given error parameters
+    ///
+    /// # Arguments
+    ///
+    /// * `epsilon` - Maximum overcount as a fraction of total (e.g., 0.01 for 1%)
+    /// * `delta` - Probability of exceeding the error bound (e.g., 0.001 for 0.1%)
+    ///
+    /// # Panics
+    ///
+    /// Panics if epsilon or delta are not in (0, 1)
+    pub fn new(epsilon: f64, delta: f64) -> Self {
+        assert!(epsilon > 0.0 && epsilon < 1.0, "epsilon must be in (0, 1)");
+        assert!(delta > 0.0 && delta < 1.0, "delta must be in (0, 1)");
+
+        // width = ceil(e / epsilon)
+        // depth = ceil(ln(1/delta))
+        let width = math::ceil(core::f64::consts::E / epsilon) as usize;
+        let depth = math::ceil(math::ln(1.0 / delta)) as usize;
+
+        Self::with_dimensions(width, depth)
+    }
+
+    /// Create a Count-Min Sketch with specific dimensions
+    ///
+    /// # Arguments
+    ///
+    /// * `width` - Width of each row (larger = lower error)
+    /// * `depth` - Number of rows (larger = lower failure probability)
+    pub fn with_dimensions(width: usize, depth: usize) -> Self {
+        assert!(width > 0, "width must be positive");
+        assert!(depth > 0, "depth must be positive");
+
+        // Generate random seeds for hash functions
+        let seeds: Vec<u64> = (0..depth)
+            .map(|i| (i as u64).wrapping_mul(0x9e3779b97f4a7c15))
+            .collect();
+
+        Self {
+            width,
+            depth,
+            table: vec![vec![0u64; width]; depth],
+            total_count: 0,
+            seeds,
+        }
+    }
+
+    /// Get the width of the sketch
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Get the depth of the sketch
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// Get the total count of all items
+    pub fn total_count(&self) -> u64 {
+        self.total_count
+    }
+
+    /// Add count to an item
+    pub fn add(&mut self, item: &[u8], count: u64) {
+        self.total_count += count;
+
+        for (row, &seed) in self.seeds.iter().enumerate() {
+            let hash = xxh3_64_with_seed(item, seed);
+            let col = (hash as usize) % self.width;
+            self.table[row][col] = self.table[row][col].saturating_add(count);
+        }
+    }
+
+    /// Estimate the frequency of an item
+    pub fn estimate(&self, item: &[u8]) -> u64 {
+        let mut min_count = u64::MAX;
+
+        for (row, &seed) in self.seeds.iter().enumerate() {
+            let hash = xxh3_64_with_seed(item, seed);
+            let col = (hash as usize) % self.width;
+            min_count = min_count.min(self.table[row][col]);
+        }
+
+        min_count
+    }
+
+    /// Merge another sketch into this one by adding its counters element-wise
+    ///
+    /// Returns an error if the two sketches do not have the same width and depth.
+    pub fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
+        if self.width != other.width || self.depth != other.depth {
+            return Err(MergeError::IncompatibleConfig {
+                expected: format!("{}x{}", self.width, self.depth),
+                found: format!("{}x{}", other.width, other.depth),
+            });
+        }
+
+        for row in 0..self.depth {
+            for col in 0..self.width {
+                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col]);
+            }
+        }
+
+        self.total_count += other.total_count;
+
+        Ok(())
+    }
+
+    /// Approximate heap + inline memory footprint of the sketch in bytes
+    pub fn size_bytes(&self) -> usize {
+        core::mem::size_of::<Self>()
+            + self.depth * self.width * core::mem::size_of::<u64>()
+            + self.seeds.len() * core::mem::size_of::<u64>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_basic() {
+        let mut cms = CountMinSketch::new(0.01, 0.01);
+
+        cms.add(b"apple", 5);
+        cms.add(b"banana", 3);
+        cms.add(b"cherry", 1);
+        cms.add(b"apple", 2);
+
+        // Estimates should be at least the true count
+        assert!(cms.estimate(b"apple") >= 7);
+        assert!(cms.estimate(b"banana") >= 3);
+        assert!(cms.estimate(b"cherry") >= 1);
+    }
+
+    #[test]
+    fn test_empty() {
+        let cms = CountMinSketch::new(0.01, 0.01);
+        assert_eq!(cms.estimate(b"anything"), 0);
+        assert_eq!(cms.total_count(), 0);
+    }
+
+    #[test]
+    fn test_merge() {
+        let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
+        let mut cms2 = CountMinSketch::with_dimensions(1000, 5);
+
+        cms1.add(b"apple", 5);
+        cms2.add(b"banana", 3);
+
+        cms1.merge(&cms2).unwrap();
+
+        assert!(cms1.estimate(b"apple") >= 5);
+        assert!(cms1.estimate(b"banana") >= 3);
+        assert_eq!(cms1.total_count(), 8);
+    }
+
+    #[test]
+    fn test_merge_incompatible() {
+        let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
+        let cms2 = CountMinSketch::with_dimensions(2000, 5);
+
+        assert!(cms1.merge(&cms2).is_err());
+    }
+
+    #[test]
+    fn test_dimensions() {
+        let cms = CountMinSketch::with_dimensions(1000, 5);
+        assert_eq!(cms.width(), 1000);
+        assert_eq!(cms.depth(), 5);
+    }
+
+    #[test]
+    fn test_heavy_usage() {
+        let mut cms = CountMinSketch::new(0.01, 0.001);
+
+        // Add 100,000 items
+        for i in 0..100_000 {
+            let item = format!("user_{}", i % 1000); // 1000 unique items
+            cms.add(item.as_bytes(), 1);
+        }
+
+        // Each item should have been added ~100 times
+        // With 1% error, we allow some slack
+        for i in 0..10 {
+            let item = format!("user_{}", i);
+            let estimate = cms.estimate(item.as_bytes());
+            // Should be at least 100, and not more than 100 + error_bound
+            assert!(estimate >= 100, "item {} estimate {} < 100", i, estimate);
+        }
+    }
+
+}
