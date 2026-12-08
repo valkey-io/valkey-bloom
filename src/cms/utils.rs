@@ -124,7 +124,7 @@ impl CMSObject {
 
         for (cms, weight) in tail.iter() {
             merged_sketch
-                .merge(&cms.cms.sketch, *weight as u64) //TODO:  This is a hack around f64 being passed.  Do we want to change internals to be float based? Does it make sense to when we return u64s on everything?  
+                .merge(&cms.cms.sketch, *weight as u64) //TODO:  This is a hack around f64 being passed.  Do we want to change internals to be float based? Does it make sense to when we return u64s on everything?
                 .map_err(|_| CMSError::MergeFailed)?;
         }
 
@@ -136,13 +136,16 @@ impl CMSObject {
     }
 
     pub fn from_existing(cms: CountMinSketch) -> CMSObject {
-        CMSObject { width: cms.width() as u64, depth: cms.depth() as u64, cms: CMS { sketch: cms } }
+        CMSObject {
+            width: cms.width() as u64,
+            depth: cms.depth() as u64,
+            cms: CMS { sketch: cms },
+        }
     }
 
     pub fn cms(&self) -> &CountMinSketch {
         &self.cms.sketch
     }
-
 }
 
 #[allow(clippy::upper_case_acronyms)]
@@ -170,5 +173,4 @@ impl CMS {
     pub fn estimate_item(&self, item: &[u8]) -> u64 {
         self.sketch.estimate(item)
     }
-
 }

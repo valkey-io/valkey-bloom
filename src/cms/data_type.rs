@@ -1,12 +1,10 @@
 use crate::cms::utils::CMSObject;
 use crate::wrapper::cms_callback::{self, cms_free};
+use crate::MODULE_NAME;
 use flowstats::CountMinSketch;
 use valkey_module::digest::Digest;
 use valkey_module::native_types::ValkeyType;
-use valkey_module::{raw, logging};
-use crate::MODULE_NAME;
-
-
+use valkey_module::{logging, raw};
 
 const CMS_TYPE_ENCODING_VERSION: i32 = 1;
 
@@ -57,7 +55,8 @@ impl ValkeyDataType for CMSObject {
             return None;
         };
 
-        let cms = CountMinSketch::from_existing(bits.as_ref()).expect("We expect CountMinSketch creation from bytes to succeed");
+        let cms = CountMinSketch::from_existing(bits.as_ref())
+            .expect("We expect CountMinSketch creation from bytes to succeed");
         Some(CMSObject::from_existing(cms))
     }
 
@@ -67,5 +66,4 @@ impl ValkeyDataType for CMSObject {
         dig.add_string_buffer(self.cms().clone().into_bytes().as_slice()); //TODO: COME BACK I CHEATED WITH CLONE
         dig.end_sequence();
     }
-    
 }

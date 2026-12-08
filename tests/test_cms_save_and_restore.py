@@ -9,6 +9,8 @@ from valkeytestframework.util.waiters import *
 
 class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
 
+    # Save a CMS, increment an item, query it back and get DIGEST and INFO for the CMS.
+    # Check the original with the one we read back with the new server reading the rdb
     def test_basic_save_and_restore(self):
         client = self.server.get_new_client()
         cms_init_result_1 = client.execute_command('CMS.INITBYDIM testSave 5 5')
@@ -49,13 +51,16 @@ class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
         cms_info_result_2 = client.execute_command('CMS.INFO testSave')
         assert cms_info_result_2 == cms_info_result_1
 
+    # Create many count in sketches and add to them an item.  
+    # Restart redis.  Validate all keys are there.
     def test_basic_save_many(self):
         client = self.server.get_new_client()
         count = 500
         for i in range(0, count):
             name = str(i) + "key"
-
-            bf_add_result_1 = client.execute_command('BF.ADD ' + name + ' item')
+            cms_init_result_1 = client.execute_command('CMS.INITBYDIM ' + name + ' 5 5')
+            assert cms_init_result_1 == 1
+            cms_incrby_result_1 = client.execute_command('CMS.INCRBY ' + name + ' item')
             assert bf_add_result_1 == 1
 
         curr_item_count_1 = self.server.num_keys(client=client)
