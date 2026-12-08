@@ -8,6 +8,7 @@
 //! the frequency of elements in a data stream.
 
 use crate::error::MergeError;
+use crate::frequency::bits::Bits;
 use crate::math;
 use xxhash_rust::xxh3::xxh3_64_with_seed;
 
@@ -130,6 +131,16 @@ impl CountMinSketch {
         }
     }
 
+    //Multiplies the table using saturating_mul by the weight passed in.
+    pub fn weight(&mut self, weight: u64) {
+        for row in 0..self.depth {
+            for column in 0..self.width {
+                let v = self.table[row][column];
+                self.table[row][column] = v.saturating_mul(weight);
+            }
+        }
+    }
+
     /// Estimate the frequency of an item
     pub fn estimate(&self, item: &[u8]) -> u64 {
         let mut min_count = u64::MAX;
@@ -143,10 +154,10 @@ impl CountMinSketch {
         min_count
     }
 
-    /// Merge another sketch into this one by adding its counters element-wise
+    /// Merge another sketch into this one by adding its counters element-wise as well as weighting
     ///
     /// Returns an error if the two sketches do not have the same width and depth.
-    pub fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
+    pub fn merge(&mut self, other: &Self, weight: u64) -> Result<(), MergeError> {
         if self.width != other.width || self.depth != other.depth {
             return Err(MergeError::IncompatibleConfig {
                 expected: format!("{}x{}", self.width, self.depth),
@@ -156,7 +167,7 @@ impl CountMinSketch {
 
         for row in 0..self.depth {
             for col in 0..self.width {
-                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col]);
+                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col].saturating_mul(weight));
             }
         }
 
@@ -170,6 +181,97 @@ impl CountMinSketch {
         core::mem::size_of::<Self>()
             + self.depth * self.width * core::mem::size_of::<u64>()
             + self.seeds.len() * core::mem::size_of::<u64>()
+    }
+
+
+    /// Serialize the sketch to little-endian bytes using the Bits format.
+    ///
+    /// Layout:
+    /// - Fixed header (25 bytes): version, length, depth, width, total_count
+    /// - Seeds: depth * 8 bytes (u64 LE each)
+    /// - Table: depth * width * 8 bytes (u64 LE each, row-major)
+    pub fn into_bytes(self) -> Vec<u8> {
+        let table_size = self.depth * self.width * 8;
+
+        let mut bits = Bits::new(self.depth, table_size);
+
+        // Set header fields
+        let header = bits.header_mut();
+        Bits::set_width(header, self.width as u32);
+        Bits::set_total_count(header, self.total_count);
+
+        // Write seeds
+        let seeds_data = bits.seeds_mut();
+        for (i, &seed) in self.seeds.iter().enumerate() {
+            let offset = i * 8;
+            seeds_data[offset..offset + 8].copy_from_slice(&seed.to_le_bytes());
+        }
+
+        // Write table (row-major)
+        let table_data = bits.table_mut();
+        let mut offset = 0;
+        for row in &self.table {
+            for &counter in row {
+                table_data[offset..offset + 8].copy_from_slice(&counter.to_le_bytes());
+                offset += 8;
+            }
+        }
+
+        bits.into_bytes()
+    }
+
+    /// Deserialize a sketch from little-endian bytes (takes ownership)
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, &'static str> {
+        let bits = Bits::from_bytes(bytes)?;
+        Self::from_bits(&bits)
+    }
+
+    /// Deserialize a sketch from little-endian bytes (borrows)
+    pub fn from_existing(bytes: &[u8]) -> Result<Self, &'static str> {
+        let bits = Bits::from_bytes(bytes.to_vec())?;
+        Self::from_bits(&bits)
+    }
+
+    fn from_bits(bits: &Bits) -> Result<Self, &'static str> {
+        let header = bits.header();
+        let depth = Bits::get_depth(header) as usize;
+        let width = Bits::get_width(header) as usize;
+        let total_count = Bits::get_total_count(header);
+
+        if width == 0 || depth == 0 {
+            return Err("width and depth must be positive");
+        }
+
+        // Read seeds
+        let seeds_data = bits.seeds();
+        let mut seeds = Vec::with_capacity(depth);
+        for i in 0..depth {
+            let offset = i * 8;
+            let seed = u64::from_le_bytes(seeds_data[offset..offset + 8].try_into().unwrap());
+            seeds.push(seed);
+        }
+
+        // Read table
+        let table_data = bits.table();
+        let mut table = Vec::with_capacity(depth);
+        let mut offset = 0;
+        for _ in 0..depth {
+            let mut row = Vec::with_capacity(width);
+            for _ in 0..width {
+                let counter = u64::from_le_bytes(table_data[offset..offset + 8].try_into().unwrap());
+                row.push(counter);
+                offset += 8;
+            }
+            table.push(row);
+        }
+
+        Ok(Self {
+            width,
+            depth,
+            table,
+            total_count,
+            seeds,
+        })
     }
 }
 
@@ -207,7 +309,7 @@ mod tests {
         cms1.add(b"apple", 5);
         cms2.add(b"banana", 3);
 
-        cms1.merge(&cms2).unwrap();
+        cms1.merge(&cms2, 1).unwrap();
 
         assert!(cms1.estimate(b"apple") >= 5);
         assert!(cms1.estimate(b"banana") >= 3);
@@ -219,7 +321,7 @@ mod tests {
         let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
         let cms2 = CountMinSketch::with_dimensions(2000, 5);
 
-        assert!(cms1.merge(&cms2).is_err());
+        assert!(cms1.merge(&cms2, 1).is_err());
     }
 
     #[test]
@@ -247,6 +349,44 @@ mod tests {
             // Should be at least 100, and not more than 100 + error_bound
             assert!(estimate >= 100, "item {} estimate {} < 100", i, estimate);
         }
+    }
+
+    #[test]
+    fn test_bytes_round_trip() {
+        let mut cms = CountMinSketch::with_dimensions(100, 4);
+        cms.add(b"apple", 5);
+        cms.add(b"banana", 3);
+        cms.add(b"cherry", 10);
+
+        let original_width = cms.width();
+        let original_depth = cms.depth();
+        let original_total_count = cms.total_count();
+        let apple_estimate = cms.estimate(b"apple");
+        let banana_estimate = cms.estimate(b"banana");
+        let cherry_estimate = cms.estimate(b"cherry");
+
+        let bytes = cms.into_bytes();
+        let restored = CountMinSketch::from_bytes(bytes).unwrap();
+
+        assert_eq!(restored.width(), original_width);
+        assert_eq!(restored.depth(), original_depth);
+        assert_eq!(restored.total_count(), original_total_count);
+        assert_eq!(restored.estimate(b"apple"), apple_estimate);
+        assert_eq!(restored.estimate(b"banana"), banana_estimate);
+        assert_eq!(restored.estimate(b"cherry"), cherry_estimate);
+    }
+
+    #[test]
+    fn test_from_existing() {
+        let mut cms = CountMinSketch::with_dimensions(50, 3);
+        cms.add(b"test", 42);
+
+        let bytes = cms.into_bytes();
+        let restored = CountMinSketch::from_existing(&bytes).unwrap();
+
+        assert_eq!(restored.width(), 50);
+        assert_eq!(restored.depth(), 3);
+        assert_eq!(restored.estimate(b"test"), 42);
     }
 
 }
