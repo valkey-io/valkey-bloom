@@ -10,7 +10,7 @@ pub mod wrapper;
 use crate::bloom::command_handler;
 use crate::bloom::data_type::BLOOM_TYPE;
 use crate::bloom::utils::valid_server_version;
-use valkey_module::ModuleOptions;
+use valkey_module::{raw, ModuleOptions};
 use valkey_module_macros::info_command_handler;
 
 pub const MODULE_NAME: &str = "bf";
@@ -21,21 +21,22 @@ pub const MODULE_VERSION: i32 = 999999;
 // When the version is released the status will be "ga".
 pub const MODULE_RELEASE_STAGE: &str = "dev";
 
-/// `VALKEYMODULE_OPTIONS_HANDLE_ATOMIC_SLOT_MIGRATION` from `valkeymodule.h` (Valkey 9.0 and later).
-/// The `valkey-module` crate names this option only when it is built for Valkey 9.0 as the minimum
-/// server version. This module also supports 8.x, where the server ignores the bit, so it is set by value.
-const HANDLE_ATOMIC_SLOT_MIGRATION: ModuleOptions = ModuleOptions::from_bits_retain(1 << 5);
-
 fn initialize(ctx: &Context, _args: &[ValkeyString]) -> Status {
-    // During an atomic slot migration the source sends each bloom object as a BF.LOAD command (the
-    // AOF rewrite callback), followed by the write commands that are replicated while the migration
-    // runs. The target executes them the way a replica executes the commands of its primary, before
-    // it owns the slots. The module keeps nothing that depends on which slots this node owns, so
-    // these keys need no special handling.
-    ctx.set_module_options(ModuleOptions::HANDLE_IO_ERRORS | HANDLE_ATOMIC_SLOT_MIGRATION);
     let ver = ctx
         .get_server_version()
         .expect("Unable to get server version!");
+    let mut options = ModuleOptions::HANDLE_IO_ERRORS;
+    // Atomic slot migration exists from Valkey 9.0.
+    if (ver.major, ver.minor) >= (9, 0) {
+        options |= ModuleOptions::from_bits_retain(
+            raw::VALKEYMODULE_OPTIONS_HANDLE_ATOMIC_SLOT_MIGRATION as _,
+        );
+    }
+    // Forkless save exists from Valkey 9.2.
+    if (ver.major, ver.minor) >= (9, 2) {
+        options |= ModuleOptions::from_bits_retain(raw::VALKEYMODULE_OPTIONS_HANDLE_FORKLESS as _);
+    }
+    ctx.set_module_options(options);
     if !valid_server_version(ver) {
         ctx.log_warning(
             format!(
