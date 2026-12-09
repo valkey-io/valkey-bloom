@@ -14,12 +14,12 @@ class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
     def test_basic_save_and_restore(self):
         client = self.server.get_new_client()
         cms_init_result_1 = client.execute_command('CMS.INITBYDIM testSave 5 5')
-        assert cms_init_result_1 == 1
+        assert cms_init_result_1 == b'OK'
         cms_incrby_result_1 = client.execute_command('CMS.INCRBY testSave item 1')
-        assert cms_incrby_result_1 == 1
+        assert cms_incrby_result_1 == [1]
         cms_query_result_1 = client.execute_command('CMS.QUERY testSave item')
-        assert cms_query_result_1 == 1
-        
+        assert cms_query_result_1 == [1]
+
         cms_info_result_1 = client.execute_command('CMS.INFO testSave')
         assert(len(cms_info_result_1)) != 0
         curr_item_count_1 = self.server.num_keys(client=client)
@@ -47,7 +47,7 @@ class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
         curr_item_count_2 = self.server.num_keys(client=client)
         assert curr_item_count_2 == curr_item_count_1
         cms_query_result_2 = client.execute_command('CMS.QUERY testSave item')
-        assert cms_query_result_2 == 1
+        assert cms_query_result_2 == [1]
         cms_info_result_2 = client.execute_command('CMS.INFO testSave')
         assert cms_info_result_2 == cms_info_result_1
 
@@ -59,9 +59,9 @@ class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
         for i in range(0, count):
             name = str(i) + "key"
             cms_init_result_1 = client.execute_command('CMS.INITBYDIM ' + name + ' 5 5')
-            assert cms_init_result_1 == 1
-            cms_incrby_result_1 = client.execute_command('CMS.INCRBY ' + name + ' item')
-            assert bf_add_result_1 == 1
+            assert cms_init_result_1 == b'OK'
+            cms_incrby_result_1 = client.execute_command('CMS.INCRBY ' + name + ' item 1')
+            assert cms_incrby_result_1 == [1]
 
         curr_item_count_1 = self.server.num_keys(client=client)
         assert curr_item_count_1 == count
@@ -92,7 +92,7 @@ class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
         assert client.execute_command("del key") == 1
         assert self.server.num_keys(client=client) == 1
         assert client.get("string") == b"val"
-        bf_client.execute_command('BGSAVE')
+        client.execute_command('BGSAVE')
         self.server.wait_for_save_done()
         rdb_file = self.server.args["dbfilename"]
 
