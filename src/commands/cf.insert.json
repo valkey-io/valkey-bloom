@@ -1,0 +1,55 @@
+{
+    "CF.INSERT": {
+        "summary": "Adds items, including duplicates",
+        "complexity": "O(sum(L) + N * (F + I) * B + S), for N items of lengths L, F subfilters, I MAXITERATIONS, bucket size B and total new bucket allocation S",
+        "group": "cuckoo",
+        "module_since": "99.99.99",
+        "arity": -4,
+        "command_flags": [
+            "write",
+            "denyoom"
+        ],
+        "acl_categories": [
+            "WRITE",
+            "CUCKOO"
+        ],
+        "arguments": [
+            {
+                "name": "key",
+                "type": "key",
+                "key_spec_index": 0
+            },
+            {
+                "name": "capacity",
+                "type": "integer",
+                "token": "CAPACITY",
+                "optional": true
+            },
+            {
+                "name": "bucketsize",
+                "type": "integer",
+                "token": "BUCKETSIZE",
+                "summary": "Fingerprint slots per bucket, 1 to 255 (default 2, from bf.cuckoo-bucket-size). Fingerprints are one byte, so false positives grow with bucket size: about 1.4% at 2, 3% at 4, 12% at 16 and 86% at 255 for a full subfilter.",
+                "optional": true
+            },
+            {
+                "name": "maxiterations",
+                "type": "integer",
+                "token": "MAXITERATIONS",
+                "optional": true
+            },
+            {
+                "name": "nocreate",
+                "type": "pure-token",
+                "token": "NOCREATE",
+                "optional": true
+            },
+            {
+                "name": "item",
+                "type": "string",
+                "token": "ITEMS",
+                "multiple": true
+            }
+        ]
+    }
+}

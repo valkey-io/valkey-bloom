@@ -1,6 +1,7 @@
 use valkey_module::Context;
 
 pub mod bloom_callback;
+pub mod cuckoo_callback;
 
 /// Wrapper for the ValkeyModule_MustObeyClient function.
 /// Takes in an Context and returns true if the if commands are arriving
@@ -22,8 +23,13 @@ pub fn must_obey_client(ctx: &Context) -> bool {
 
     #[cfg(feature = "valkey_8_0")]
     {
-        // On Valkey 8.0, fall back to checking for replicated flag in the GetContextFlags API as a best effort.
+        // Valkey 8.0 has no ValkeyModule_MustObeyClient, so emulate what it does on 8.1+:
+        // `c->id == CLIENT_ID_AOF || c->flag.primary`. The REPLICATED context flag is set
+        // from `flag.primary`, and Valkey gives its AOF replay client the reserved ID
+        // CLIENT_ID_AOF (UINT64_MAX). This applies to both Bloom and Cuckoo commands, so
+        // AOF replay skips the size limit checks on 8.0 as it does on 8.1+.
         ctx.get_flags()
             .contains(valkey_module::ContextFlags::REPLICATED)
+            || ctx.get_client_id() == u64::MAX
     }
 }
