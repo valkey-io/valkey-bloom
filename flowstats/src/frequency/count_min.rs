@@ -131,16 +131,6 @@ impl CountMinSketch {
         }
     }
 
-    //Multiplies the table using saturating_mul by the weight passed in.
-    pub fn weight(&mut self, weight: u64) {
-        for row in 0..self.depth {
-            for column in 0..self.width {
-                let v = self.table[row][column];
-                self.table[row][column] = v.saturating_mul(weight);
-            }
-        }
-    }
-
     /// Estimate the frequency of an item
     pub fn estimate(&self, item: &[u8]) -> u64 {
         let mut min_count = u64::MAX;
