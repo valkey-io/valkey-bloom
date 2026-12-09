@@ -1,4 +1,5 @@
 import os
+import pytest
 from valkey import ResponseError
 from cuckoo_test_utils import CuckooTestCase
 from valkey_test_case import ValkeyServerHandle
@@ -293,3 +294,78 @@ class TestCuckooSaveRestore(CuckooTestCase):
         for item, dump in zip(items, expected):
             assert client.execute_command('CF.ADD', 'saved', item) == 1
             assert client.dump('saved') == dump
+
+    def create_forkless_server(self):
+        """Start a server that saves in the background without fork(), or skip."""
+        if not self.client.execute_command('CONFIG GET forkless-policy'):
+            pytest.skip("Server does not support forkless save")
+        args = {"enable-debug-command": "yes", "loadmodule": os.getenv('MODULE_PATH'),
+                "forkless-infrastructure-enabled": "yes", "forkless-policy": "prefer-forkless"}
+        return self.create_server(testdir=self.testdir, server_path=self.server_path, args=args)
+
+    def test_forkless_save_and_restore(self):
+        server, client = self.create_forkless_server()
+        # Several subfilters with evictions, so the saved RNG positions are not zero.
+        client.execute_command('CF.RESERVE', 'scaled', 64, 'BUCKETSIZE', 2, 'EXPANSION', 2)
+        for i in range(300):
+            assert client.execute_command('CF.ADD', 'scaled', f'item{i}') == 1
+        assert client.execute_command('CF.INFO', 'scaled', 'Number of filters') > 1
+        # Duplicates and deletions.
+        client.execute_command('CF.RESERVE', 'counted', 1000)
+        for item in ['a', 'a', 'a', 'b', 'c']:
+            assert client.execute_command('CF.ADD', 'counted', item) == 1
+        assert client.execute_command('CF.DEL', 'counted', 'c') == 1
+        # 1,310,720 bucket bytes: one full 1 MiB RDB chunk and a partial chunk.
+        client.execute_command('CF.RESERVE', 'chunked', 1000000, 'BUCKETSIZE', 5)
+        chunked_items = [f'chunk-item-{i}' for i in range(1000)]
+        client.execute_command('CF.INSERT', 'chunked', 'ITEMS', *chunked_items)
+
+        keys = ['scaled', 'counted', 'chunked']
+        digest = client.execute_command('DEBUG DIGEST')
+        dumps = {key: client.dump(key) for key in keys}
+        infos = {key: client.execute_command('CF.INFO', key) for key in keys}
+
+        client.execute_command('BGSAVE')
+        server.wait_for_save_done()
+        assert client.info('persistence')['rdb_last_bgsave_type'] == 'forkless'
+
+        server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=True)
+        wait_for_equal(lambda: server.is_rdb_done_loading(), True)
+        assert client.execute_command('DEBUG DIGEST') == digest
+        for key in keys:
+            assert client.dump(key) == dumps[key]
+            assert client.execute_command('CF.INFO', key) == infos[key]
+        assert client.execute_command('CF.COUNT', 'counted', 'a') == 3
+        assert client.execute_command('CF.MEXISTS', 'chunked', *chunked_items) == [1] * len(chunked_items)
+
+    def test_forkless_save_keeps_snapshot_under_writes(self):
+        server, client = self.create_forkless_server()
+        keys = [f'cf{i}' for i in range(8)]
+        for key in keys:
+            client.execute_command('CF.RESERVE', key, 64, 'BUCKETSIZE', 2, 'EXPANSION', 2)
+            for i in range(100):
+                assert client.execute_command('CF.ADD', key, f'item{i}') == 1
+        before = {key: client.dump(key) for key in keys}
+
+        # 100 ms per key keeps the background thread saving while the main
+        # thread writes to and reads from every Cuckoo key.
+        client.config_set('rdb-key-save-delay', 100000)
+        client.execute_command('BGSAVE')
+        server.wait_for_save_in_progress()
+        for key in keys:
+            assert client.execute_command('CF.ADD', key, 'during-save') == 1
+            assert client.execute_command('CF.DEL', key, 'item0') == 1
+            assert client.execute_command('CF.EXISTS', key, 'item1') == 1
+        server.wait_for_save_done()
+        assert client.info('persistence')['rdb_last_bgsave_type'] == 'forkless'
+
+        # Every write was applied to the live object.
+        for key in keys:
+            assert client.dump(key) != before[key]
+            assert client.execute_command('CF.INFO', key, 'Number of items deleted') == 1
+
+        # The RDB holds every object as it was when the save started.
+        server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=True)
+        wait_for_equal(lambda: server.is_rdb_done_loading(), True)
+        for key in keys:
+            assert client.dump(key) == before[key]
