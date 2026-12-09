@@ -271,8 +271,10 @@ class ValkeyBloomTestCaseBase(ValkeyTestCase):
         stats = self.parse_valkey_info("STATS")
         stats.get('active_defrag_misses')
     """
-    def parse_valkey_info(self, section):
-        mem_info = self.client.execute_command('INFO ' + section)
+    def parse_valkey_info(self, section, client=None):
+        if client is None:
+            client = self.client
+        mem_info = client.execute_command('INFO ' + section)
         lines = mem_info.decode('utf-8').split('\r\n')        
         stats_dict = {}
         for line in lines:
