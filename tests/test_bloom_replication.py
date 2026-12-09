@@ -395,6 +395,27 @@ class TestBloomReplication(ReplicationTestCase):
         except ResponseError as e:
             assert "VALIDATESCALETO" in str(e)
 
+    @pytest.mark.parametrize("command", ["BF.MADD key", "BF.INSERT key ITEMS"])
+    def test_multi_item_add_skips_size_limit_on_replica(self, command):
+        """
+        A multi item add that scales the object out on the primary must be applied by a replica
+        whose bloom-memory-usage-limit is lower, the same as a single item add is.
+        """
+        use_external = os.environ.get("VALKEY_EXTERNAL_SERVER", "false").lower() == "true"
+        if use_external:
+            self.wait_for_primary_link_up_all_replicas()
+        else:
+            self.setup_replication(num_replicas=1)
+        replica = self.replicas[0].client
+        assert replica.execute_command('CONFIG SET bf.bloom-memory-usage-limit 1024') == b'OK'
+        assert self.client.execute_command('BF.RESERVE key 0.01 100 EXPANSION 2') == b'OK'
+        items = [f'item{i}' for i in range(1000)]
+        self.client.execute_command(*command.split(), *items)
+        assert self.client.execute_command('BF.INFO key FILTERS') > 1
+        self.wait_for_replica_offset(replica)
+        assert replica.execute_command('BF.INFO key ITEMS') == self.client.execute_command('BF.INFO key ITEMS')
+        assert replica.execute_command('DEBUG DIGEST-VALUE key') == self.client.execute_command('DEBUG DIGEST-VALUE key')
+
     def bf_load_commands_in_aof(self, path):
         """
         Returns {key: payload} for the BF.LOAD commands in an AOF file that was written without an RDB preamble.

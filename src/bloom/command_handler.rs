@@ -52,7 +52,7 @@ fn handle_bloom_add(
             }
             // Validate that all new items can be added without error.
             // If this fails, the entire command is rejected — no partial adds.
-            if let Err(err) = bf.validate_add_items(new_item_count) {
+            if let Err(err) = bf.validate_add_items(new_item_count, validate_size_limit) {
                 return Err(ValkeyError::Str(err.as_str()));
             }
             // All items are guaranteed to succeed. Add them using add_item_unchecked
@@ -641,6 +641,7 @@ pub fn bloom_filter_insert(ctx: &Context, input_args: &[ValkeyString]) -> Valkey
                 scale_to,
                 tightening_ratio,
                 expansion,
+                true,
             ) {
                 Ok(_) => (),
                 Err(err) => {
@@ -775,6 +776,7 @@ pub fn bloom_filter_info(ctx: &Context, input_args: &[ValkeyString]) -> ValkeyRe
                         -1,
                         val.tightening_ratio(),
                         val.expansion(),
+                        true,
                     ) {
                         Ok(result) => result,
                         Err(err) => {
@@ -813,6 +815,7 @@ pub fn bloom_filter_info(ctx: &Context, input_args: &[ValkeyString]) -> ValkeyRe
                     -1,
                     val.tightening_ratio(),
                     val.expansion(),
+                    true,
                 ) {
                     Ok(result) => result,
                     Err(err) => {
