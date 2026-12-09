@@ -80,44 +80,18 @@ class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
 
         assert curr_item_count_1 == count
 
-
-    def test_restore_failed_large_bloom_filter(self):
-        client = self.server.get_new_client()
-        # Increase the max allowed size of a bloom filter per bloom object to 180MB.
-        # Create a large bloom filter.
-        # When we try to restore this on a server with the default max allowed filter size of 128MB, start up should fail.
-        updated_max_size = 180 * 1024 * 1024
-        original_max_size = int(client.execute_command('CONFIG GET bf.bloom-memory-usage-limit')[1])
-        bf_add_result_1 = client.execute_command('CONFIG SET bf.bloom-memory-usage-limit ' + str(updated_max_size))
-        client.execute_command('BF.RESERVE testSave 0.001 100000000')
-        assert int(client.execute_command('BF.INFO testSave size')) > original_max_size
-        bf_add_result_1 = client.execute_command('BF.ADD testSave item')
-        assert bf_add_result_1 == 1
-        bf_exists_result_1 = client.execute_command('BF.EXISTS testSave item')
-        assert bf_exists_result_1 == 1
-        bf_info_result_1 = client.execute_command('BF.INFO testSave')
-        assert(len(bf_info_result_1)) != 0
-
-        # Save rdb and try to load this on a sever. Validate module data type load fails and server does not startup.
-        client.execute_command('BGSAVE')
-        self.server.wait_for_save_done()
-        self.server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=False)
-        logfile = os.path.join(self.testdir, self.server.args["logfile"])
-        large_obj_restore_err = "Failed to restore bloom object: Object larger than the allowed memory limit"
-        internal_rdb_err = "Internal error in RDB"
-        self.wait_for_logfile(logfile, large_obj_restore_err)
-        self.wait_for_logfile(logfile, internal_rdb_err)
-        assert not self.server.is_alive()
-
     def test_rdb_restore_non_bloom_compatibility(self):
         # Create a rdb on bloom-module enabled server
-        bf_client = self.server.get_new_client()
-        bf_client.execute_command("BF.ADD key val")
-        bf_client.execute_command("set string val")
-        assert self.server.num_keys(client=bf_client) == 2
-        assert bf_client.execute_command("del key") == 1
-        assert self.server.num_keys(client=bf_client) == 1
-        assert bf_client.get("string") == b"val"
+        client = self.server.get_new_client()
+        client.execute_command("CMS.INITBYDIM key 5 5")
+        client.execute_command('CMS.INCRBY key val 1')
+        client.execute_command("set string val")
+
+        
+        assert self.server.num_keys(client=client) == 2
+        assert client.execute_command("del key") == 1
+        assert self.server.num_keys(client=client) == 1
+        assert client.get("string") == b"val"
         bf_client.execute_command('BGSAVE')
         self.server.wait_for_save_done()
         rdb_file = self.server.args["dbfilename"]
@@ -128,9 +102,9 @@ class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
         wait_for_equal(lambda: new_server.is_rdb_done_loading(), True)
 
         # Verification
-        assert new_client.execute_command("info bf") == b''
+        assert new_client.execute_command("info cms") == b''
         try:
-            new_client.execute_command("bf add test val")
+            new_client.execute_command("CMS.INITBYDIM key 5 5")
             assert False
         except ResponseError as e:
             assert "unknown command" in str(e)
