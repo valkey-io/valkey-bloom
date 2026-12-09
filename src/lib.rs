@@ -26,6 +26,12 @@ fn initialize(ctx: &Context, _args: &[ValkeyString]) -> Status {
         .get_server_version()
         .expect("Unable to get server version!");
     let mut options = ModuleOptions::HANDLE_IO_ERRORS;
+    // Atomic slot migration exists from Valkey 9.0.
+    if (ver.major, ver.minor) >= (9, 0) {
+        options |= ModuleOptions::from_bits_retain(
+            raw::VALKEYMODULE_OPTIONS_HANDLE_ATOMIC_SLOT_MIGRATION as _,
+        );
+    }
     // Forkless save exists from Valkey 9.2.
     if (ver.major, ver.minor) >= (9, 2) {
         options |= ModuleOptions::from_bits_retain(raw::VALKEYMODULE_OPTIONS_HANDLE_FORKLESS as _);

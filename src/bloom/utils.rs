@@ -307,7 +307,12 @@ impl BloomObject {
     /// exceeding memory limits, false positive degradation, or capacity overflow).
     ///
     /// This reuses `calculate_max_scaled_capacity` to simulate scale-out with memory usage checks.
-    pub fn validate_add_items(&self, count: i64) -> Result<(), BloomError> {
+    /// `validate_size_limit` is false for must-obey clients, which skip the memory limit check.
+    pub fn validate_add_items(
+        &self,
+        count: i64,
+        validate_size_limit: bool,
+    ) -> Result<(), BloomError> {
         if count == 0 {
             return Ok(());
         }
@@ -325,6 +330,7 @@ impl BloomObject {
             needed_total,
             self.tightening_ratio,
             self.expansion,
+            validate_size_limit,
         )
         .map_err(|e| match e {
             BloomError::ValidateScaleToExceedsMaxSize => BloomError::ExceedsMaxBloomSize,
@@ -552,6 +558,7 @@ impl BloomObject {
     ///   want to check the maximum size we could scale up till
     /// * `tightening_ratio` - The tightening ratio of the object
     /// * `expansion` - The expansion rate of the object
+    /// * `validate_size_limit` - Whether scaling is checked against the bloom object memory limit
     ///
     /// # Returns
     /// * i64 - The maximum capacity that can be reached if called from BF.INFO. If called from BF.INSERT the size it reached when it became greater than `validate_scale_to`
@@ -564,6 +571,7 @@ impl BloomObject {
         validate_scale_to: i64,
         tightening_ratio: f64,
         expansion: u32,
+        validate_size_limit: bool,
     ) -> Result<i64, BloomError> {
         let mut curr_filter_capacity = capacity;
         let mut curr_total_capacity = 0;
@@ -595,7 +603,7 @@ impl BloomObject {
             } as usize)
                 + filters_memory_usage
                 + curr_filter_size;
-            if !BloomObject::validate_size(curr_object_size) {
+            if validate_size_limit && !BloomObject::validate_size(curr_object_size) {
                 if validate_scale_to == -1 {
                     return Ok(curr_total_capacity);
                 }
@@ -1176,6 +1184,7 @@ mod tests {
                 .parse()
                 .expect("global config should always be 0.5"),
             expansion,
+            true,
         );
         assert_eq!(resulting_size, returned_size.unwrap());
         // Test that with a -1 validate_scale_to the returned value will be the max capacity
@@ -1187,6 +1196,7 @@ mod tests {
                 .parse()
                 .expect("global config should always be 0.5"),
             expansion,
+            true,
         );
         // Check that 1 more than the max will trigger the error cases
         let failed_returned_size = BloomObject::calculate_max_scaled_capacity(
@@ -1197,6 +1207,7 @@ mod tests {
                 .parse()
                 .expect("global config should always be 0.5"),
             expansion,
+            true,
         );
         if expansion == 1 {
             // FP rate reaches 0 case
