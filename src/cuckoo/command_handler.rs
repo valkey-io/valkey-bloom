@@ -176,7 +176,7 @@ fn insert_items(
 ) -> ValkeyResult {
     let validate_size_limit = !must_obey_client(ctx);
     let key_name = &args[1];
-    let filter_key = ctx.open_key_writable(key_name);
+    let filter_key = ctx.open_key_writable(key_name)?;
     let value = filter_key
         .get_value::<CuckooObject>(&CUCKOO_TYPE)
         .map_err(|_| ValkeyError::WrongType)?;
@@ -298,7 +298,7 @@ pub fn cuckoo_filter_delete(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyRes
     let key_name = &args[1];
     let item = args[2].as_slice();
 
-    let filter_key = ctx.open_key_writable(key_name);
+    let filter_key = ctx.open_key_writable(key_name)?;
     let value = match filter_key.get_value::<CuckooObject>(&CUCKOO_TYPE) {
         Ok(v) => v,
         Err(_) => return Err(ValkeyError::WrongType),
@@ -472,7 +472,7 @@ pub fn cuckoo_filter_reserve(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyRe
         curr_cmd_idx += 1;
     }
 
-    let filter_key = ctx.open_key_writable(key_name);
+    let filter_key = ctx.open_key_writable(key_name)?;
     let value = match filter_key.get_value::<CuckooObject>(&CUCKOO_TYPE) {
         Ok(v) => v,
         Err(_) => return Err(ValkeyError::WrongType),
@@ -578,7 +578,7 @@ pub fn cuckoo_filter_load(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResul
     let key_name = &args[1];
     let data = args[2].as_slice();
 
-    let filter_key = ctx.open_key_writable(key_name);
+    let filter_key = ctx.open_key_writable(key_name)?;
     let value = match filter_key.get_value::<CuckooObject>(&CUCKOO_TYPE) {
         Ok(v) => v,
         Err(_) => return Err(ValkeyError::WrongType),
