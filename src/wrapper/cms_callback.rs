@@ -1,7 +1,6 @@
 use crate::cms::data_type::ValkeyDataType;
 use crate::cms::utils::CMSObject;
-use flowstats::CountMinSketch;
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_int, c_void};
 use std::ptr::null_mut;
 use valkey_module::digest::Digest;
 use valkey_module::logging;
@@ -13,10 +12,15 @@ pub unsafe extern "C" fn cms_free(value: *mut c_void) {
     drop(Box::from_raw(value.cast::<CMSObject>()));
 }
 
+/// # Safety
+/// Raw handler for the CMS RDB save callback
 pub unsafe extern "C" fn cms_rdb_save(rdb: *mut raw::RedisModuleIO, value: *mut c_void) {
-    let v = &*value.cast::<CountMinSketch>();
-    let bits = v.clone().into_bytes();
-    raw::RedisModule_SaveStringBuffer.unwrap()(rdb, bits.as_ptr().cast::<c_char>(), bits.len());
+    let v = &*value.cast::<CMSObject>();
+    raw::save_unsigned(rdb, v.width);
+    raw::save_unsigned(rdb, v.depth);
+    raw::save_unsigned(rdb, v.total());
+    raw::save_slice(rdb, &v.cms().seed_bytes());
+    raw::save_slice(rdb, &v.cms().table_bytes());
 }
 
 /// # Safety

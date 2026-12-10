@@ -51,19 +51,38 @@ impl ValkeyDataType for CMSObject {
             return None;
         }
 
-        let Ok(bits) = raw::load_string_buffer(rdb) else {
+        let Ok(width) = raw::load_unsigned(rdb) else {
+            return None;
+        };
+        let Ok(depth) = raw::load_unsigned(rdb) else {
+            return None;
+        };
+        let Ok(total_count) = raw::load_unsigned(rdb) else {
+            return None;
+        };
+        let Ok(seeds) = raw::load_string_buffer(rdb) else {
+            return None;
+        };
+        let Ok(table) = raw::load_string_buffer(rdb) else {
             return None;
         };
 
-        let cms = CountMinSketch::from_existing(bits.as_ref())
-            .expect("We expect CountMinSketch creation from bytes to succeed");
+        let cms = CountMinSketch::from_parts(
+            usize::try_from(width).ok()?,
+            usize::try_from(depth).ok()?,
+            total_count,
+            seeds.as_ref(),
+            table.as_ref(),
+        )?;
         Some(CMSObject::from_existing(cms))
     }
 
     fn debug_digest(&self, mut dig: Digest) {
         dig.add_long_long(self.width as i64);
         dig.add_long_long(self.depth as i64);
-        dig.add_string_buffer(self.cms().clone().into_bytes().as_slice()); //TODO: COME BACK I CHEATED WITH CLONE
+        dig.add_long_long(self.total() as i64);
+        dig.add_string_buffer(&self.cms().seed_bytes());
+        dig.add_string_buffer(&self.cms().table_bytes());
         dig.end_sequence();
     }
 }
