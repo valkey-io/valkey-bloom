@@ -143,10 +143,10 @@ impl CountMinSketch {
         min_count
     }
 
-    /// Merge another sketch into this one by adding its counters element-wise as well as weighting
+    /// Merge another sketch into this one by adding its counters element-wise.  No weighting applied yet.
     ///
     /// Returns an error if the two sketches do not have the same width and depth.
-    pub fn merge(&mut self, other: &Self, weight: u64) -> Result<(), MergeError> {
+    pub fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
         if self.width != other.width || self.depth != other.depth {
             return Err(MergeError::IncompatibleConfig {
                 expected: format!("{}x{}", self.width, self.depth),
@@ -156,7 +156,7 @@ impl CountMinSketch {
 
         for row in 0..self.depth {
             for col in 0..self.width {
-                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col].saturating_mul(weight));
+                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col]);
             }
         }
 

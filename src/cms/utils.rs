@@ -105,7 +105,7 @@ impl CMSObject {
         self.cms.estimate_item(item)
     }
 
-    /// Merges the current CMS structure with a list of others as well as their weights.  Weights are applied to the paired structure via multiplication first.
+    /// Merges the current CMS structure with a list of others as well as their weights.  Weights are NOT applied yet or implemented.
     /// The values in each index of each of the K arrays internally then are added together into a single CMS structure.  
     pub fn merge(&mut self, sketches_and_weights: &[(&CMSObject, f64)]) -> Result<(), CMSError> {
         //Pre-check this so dest is the same size as the others.
@@ -122,9 +122,9 @@ impl CMSObject {
 
         let mut merged_sketch = head.0.cms.sketch.clone();
 
-        for (cms, weight) in tail.iter() {
+        for (cms, _weight) in tail.iter() {
             merged_sketch
-                .merge(&cms.cms.sketch, *weight as u64) //TODO:  This is a hack around f64 being passed.  Do we want to change internals to be float based? Does it make sense to when we return u64s on everything?
+                .merge(&cms.cms.sketch)
                 .map_err(|_| CMSError::MergeFailed)?;
         }
 
