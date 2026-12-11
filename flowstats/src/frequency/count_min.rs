@@ -167,7 +167,7 @@ impl CountMinSketch {
         for row in 0..self.depth {
             for col in 0..self.width {
                 let resulting_count = Self::weighted_add(self.table[row][col], other.table[row][col], weight)?;
-                self.table[row][col] = resulting_count 
+                self.table[row][col] = resulting_count;
             }
         }
 
