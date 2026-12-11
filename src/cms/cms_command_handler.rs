@@ -293,10 +293,10 @@ pub fn cms_merge(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
         let weights_start = weights_keyword_index + 1;
         let weights_args = args[weights_start..].iter();
 
-        let weights: Vec<f64> = weights_args
+        let weights: Vec<u64> = weights_args
             .map(|weight| {
                 weight
-                    .parse_float()
+                    .parse_unsigned_integer()
                     .map_err(|_| ValkeyError::Str("ERR invalid weight value"))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -326,11 +326,11 @@ pub fn cms_merge(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
         .get_value::<CMSObject>(&CMS_TYPE)
         .and_then(|opt| opt.ok_or(ValkeyError::Str("ERR key does not exist")))?;
 
-    let sketches_with_weights: Vec<(&CMSObject, f64)> = sketches
+    let sketches_with_weights: Vec<(&CMSObject, u64)> = sketches
         .into_iter()
         .enumerate()
         .map(|(i, sketch)| {
-            let weight = passed_in_weights.get(i).copied().unwrap_or(1.0);
+            let weight = passed_in_weights.get(i).copied().unwrap_or(1);
             (sketch, weight)
         })
         .collect();
