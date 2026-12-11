@@ -146,7 +146,7 @@ impl CountMinSketch {
     /// Merge another sketch into this one by adding its counters element-wise
     ///
     /// Returns an error if the two sketches do not have the same width and depth.
-    pub fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
+    pub fn merge(&mut self, other: &Self, weight: f64) -> Result<(), MergeError> {
         if self.width != other.width || self.depth != other.depth {
             return Err(MergeError::IncompatibleConfig {
                 expected: format!("{}x{}", self.width, self.depth),
@@ -156,7 +156,7 @@ impl CountMinSketch {
 
         for row in 0..self.depth {
             for col in 0..self.width {
-                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col]);
+                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col].saturating_mul(weight as u64));
             }
         }
 
@@ -207,7 +207,7 @@ mod tests {
         cms1.add(b"apple", 5);
         cms2.add(b"banana", 3);
 
-        cms1.merge(&cms2).unwrap();
+        cms1.merge(&cms2, 1.0).unwrap();
 
         assert!(cms1.estimate(b"apple") >= 5);
         assert!(cms1.estimate(b"banana") >= 3);
@@ -219,7 +219,7 @@ mod tests {
         let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
         let cms2 = CountMinSketch::with_dimensions(2000, 5);
 
-        assert!(cms1.merge(&cms2).is_err());
+        assert!(cms1.merge(&cms2, 1.0).is_err());
     }
 
     #[test]

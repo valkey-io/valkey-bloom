@@ -122,9 +122,9 @@ impl CMSObject {
 
         let mut merged_sketch = head.0.cms.sketch.clone();
 
-        for (cms, _weight) in tail.iter() {
+        for (cms, weight) in tail.iter() {
             merged_sketch
-                .merge(&cms.cms.sketch)
+                .merge(&cms.cms.sketch, weight.to_owned())
                 .map_err(|_| CMSError::MergeFailed)?;
         }
 
