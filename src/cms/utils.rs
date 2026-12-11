@@ -116,7 +116,8 @@ impl CMSObject {
             return Err(CMSError::MergeFailed);
         }
 
-        let mut starting_sketch = CountMinSketch::with_dimensions(self.width as usize, self.depth as usize);
+        let mut starting_sketch =
+            CountMinSketch::with_dimensions(self.width as usize, self.depth as usize);
 
         for (cms, weight) in sketches_and_weights {
             starting_sketch
