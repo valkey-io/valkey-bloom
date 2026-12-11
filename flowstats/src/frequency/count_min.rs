@@ -160,7 +160,7 @@ impl CountMinSketch {
             }
         }
 
-        self.total_count += other.total_count;
+        self.total_count += other.total_count.saturating_mul(weight);
 
         Ok(())
     }

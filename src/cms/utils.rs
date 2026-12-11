@@ -116,20 +116,16 @@ impl CMSObject {
             return Err(CMSError::MergeFailed);
         }
 
-        let (head, tail) = sketches_and_weights
-            .split_first()
-            .ok_or(CMSError::MergeFailed)?;
+        let mut starting_sketch = CountMinSketch::with_dimensions(self.width as usize, self.depth as usize);
 
-        let mut merged_sketch = head.0.cms.sketch.clone();
-
-        for (cms, weight) in tail.iter() {
-            merged_sketch
+        for (cms, weight) in sketches_and_weights {
+            starting_sketch
                 .merge(&cms.cms.sketch, weight.to_owned())
                 .map_err(|_| CMSError::MergeFailed)?;
         }
 
         self.cms = CMS {
-            sketch: merged_sketch,
+            sketch: starting_sketch,
         };
 
         Ok(())
