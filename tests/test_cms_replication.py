@@ -56,7 +56,13 @@ class TestCMSReplication(ValkeyBloomReplicationTestCaseBase, ReplicationTestCase
             self.compare_info()
             
             # cmd debug digest
-            # TO BE IMPLEMENTED ONCE DIGEST IS IMPLEMENTED
+            server_digest_primary = self.client.execute_command('DEBUG', 'DIGEST')
+            assert server_digest_primary != None or 0000000000000000000000000000000000000000
+            server_digest_replica = self.client.execute_command('DEBUG', 'DIGEST')
+            assert server_digest_primary == server_digest_replica
+            object_digest_primary = self.client.execute_command('DEBUG DIGEST-VALUE key')
+            debug_digest_replica = self.replicas[0].client.execute_command('DEBUG DIGEST-VALUE key')
+            assert object_digest_primary == debug_digest_replica
 
             self.reset_state()
         

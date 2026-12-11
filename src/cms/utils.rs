@@ -105,7 +105,7 @@ impl CMSObject {
         self.cms.estimate_item(item)
     }
 
-    /// Merges the current CMS structure with a list of others as well as their weights.  Weights are applied to the paired structure via multiplication first.
+    /// Merges the current CMS structure with a list of others as well as their weights.  Weights are NOT applied yet or implemented.
     /// The values in each index of each of the K arrays internally then are added together into a single CMS structure.  
     pub fn merge(&mut self, sketches_and_weights: &[(&CMSObject, u64)]) -> Result<(), CMSError> {
         //Pre-check this so dest is the same size as the others.
@@ -130,6 +130,18 @@ impl CMSObject {
         };
 
         Ok(())
+    }
+
+    pub fn from_existing(cms: CountMinSketch) -> CMSObject {
+        CMSObject {
+            width: cms.width() as u64,
+            depth: cms.depth() as u64,
+            cms: CMS { sketch: cms },
+        }
+    }
+
+    pub fn cms(&self) -> &CountMinSketch {
+        &self.cms.sketch
     }
 }
 
