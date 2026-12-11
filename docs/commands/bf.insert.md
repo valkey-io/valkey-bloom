@@ -11,7 +11,7 @@ When the `ITEMS` option is provided, all items provided will be attempted to be 
 * TIGHTENING *tightening_ratio* - The tightening ratio for the bloom filter.
 * SEED *seed* - The 32 byte seed the bloom filter's hash functions will use.
 * NONSCALING - This option will configure the bloom filter as non scaling; it cannot expand / scale beyond its specified capacity.
-* VALIDATESCALETO *validatescaleto* - Validates if the filter can scale out and reach to this capacity based on limits and if not, return an error without creating the bloom filter.
+* VALIDATESCALETO *validatescaleto* - Validates if the filter can scale out and reach to this capacity based on limits and if not, return an error without creating the bloom filter. For an existing filter, this checks the provided or default parameters, not the existing filter's properties.
 * ITEMS *item* - One or more items to be added to the bloom filter.
 
 Due to the nature of `NONSCALING` and `VALIDATESCALETO` arguments, specifying `NONSCALING` and `VALIDATESCALETO` together is not allowed.
@@ -45,6 +45,6 @@ An error will occur if input is invalid, if a non bloom filter key with the same
 (error) ERR provided VALIDATESCALETO causes false positive to degrade to 0
 ```
 ```
-127.0.0.1:6379> BF.INSERT key NOCREATE ITEMS item1 item2
+127.0.0.1:6379> BF.INSERT missing_key NOCREATE ITEMS item1 item2
 (error) ERR not found
 ```

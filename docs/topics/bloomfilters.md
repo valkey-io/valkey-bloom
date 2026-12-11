@@ -123,7 +123,7 @@ OK
 13) Tightening ratio
 14) "0.5"
 15) Max scaled capacity
-16) (integer) 26214300
+16) (integer) 20470000
 ```
 * If you know the exact number of users who will sign up, or if want to limit the number of items regardless, you can create a non scaling bloom filter. This will create a filter that has capacity for only 1000 items with a 1 in 100,000 chance of a false positive.
 ```bash
@@ -201,7 +201,7 @@ Example of default bloom filter information:
  5) Number of filters
  6) (integer) 1
  7) Number of items inserted
- 8) (integer) 2
+ 8) (integer) 1
  9) Error rate
 10) "0.01"
 11) Expansion rate

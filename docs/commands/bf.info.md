@@ -11,7 +11,7 @@ Returns usage information and properties of a specific bloom filter.
 * TIGHTENING - The tightening ratio of the bloom filter.
 * MAXSCALEDCAPACITY - The [maximum capacity](../topics/bloomfilters.md) that a scalable bloom filter can be expand to and reach before a subsequent scale out will fail.
 
-For non-scaling filters, the `TIGHTENING` and `MAXSCALEDCAPACITY` fields are not applicable and will not be returned.
+For non-scaling filters, the `TIGHTENING` and `MAXSCALEDCAPACITY` fields are not applicable and will not be returned. Requesting either field explicitly returns an error.
 When no optional fields are specified, all available fields for the given filter type are returned.
 
 ## Reply
@@ -20,11 +20,12 @@ When no optional arguments are provided:
 
 * Array of information about the bloom filter.
 
-When an optional argument excluding ERROR is provided:
+When an optional argument excluding ERROR and TIGHTENING is provided:
 
 * Integer: argument value
+* Null: EXPANSION on a non scaling filter
 
-When ERROR is provided as an optional argument:
+When ERROR or TIGHTENING is provided as an optional argument:
 
 * Double: argument value
 
@@ -41,7 +42,7 @@ When ERROR is provided as an optional argument:
  5) Number of filters
  6) (integer) 1
  7) Number of items inserted
- 8) (integer) 2
+ 8) (integer) 1
  9) Error rate
 10) "0.01"
 11) Expansion rate
