@@ -336,7 +336,6 @@ pub fn cms_merge(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
         .collect();
 
     //Mutates the destination_sketch's internal CMS to be the merge of the sketches_with_weights
-    //Impl note:  We do not handle the weights yet in the called function, as the lib-source needs to change.
     destination_sketch
         .merge(&sketches_with_weights)
         .map_err(|e| ValkeyError::Str(e.as_str()))?;

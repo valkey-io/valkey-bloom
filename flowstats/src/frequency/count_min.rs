@@ -143,7 +143,7 @@ impl CountMinSketch {
         min_count
     }
 
-    /// Merge another sketch into this one by adding its counters element-wise
+    /// Merge another sketch into this one by adding its counters element-wise.  No weighting applied yet.
     ///
     /// Returns an error if the two sketches do not have the same width and depth.
     pub fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
@@ -170,6 +170,60 @@ impl CountMinSketch {
         core::mem::size_of::<Self>()
             + self.depth * self.width * core::mem::size_of::<u64>()
             + self.seeds.len() * core::mem::size_of::<u64>()
+    }
+
+
+    /// The counters as little-endian bytes, row by row.
+    pub fn table_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.depth * self.width * 8);
+        for row in &self.table {
+            for counter in row {
+                bytes.extend_from_slice(&counter.to_le_bytes());
+            }
+        }
+        bytes
+    }
+
+    /// The row seeds as little-endian bytes.
+    pub fn seed_bytes(&self) -> Vec<u8> {
+        self.seeds
+            .iter()
+            .flat_map(|seed| seed.to_le_bytes())
+            .collect()
+    }
+
+    /// Rebuild a sketch from its dimensions, total count, `seed_bytes` and `table_bytes` output.
+    ///
+    /// Returns `None` if a dimension is zero, `seeds` is not `depth * 8` bytes or `table` is
+    /// not `depth * width * 8` bytes.
+    pub fn from_parts(
+        width: usize,
+        depth: usize,
+        total_count: u64,
+        seeds: &[u8],
+        table: &[u8],
+    ) -> Option<Self> {
+        if width == 0 || depth == 0 {
+            return None;
+        }
+        if depth.checked_mul(8)? != seeds.len() {
+            return None;
+        }
+        if depth.checked_mul(width)?.checked_mul(8)? != table.len() {
+            return None;
+        }
+
+        let mut sketch = Self::with_dimensions(width, depth);
+        sketch.total_count = total_count;
+        for (seed, bytes) in sketch.seeds.iter_mut().zip(seeds.chunks_exact(8)) {
+            *seed = u64::from_le_bytes(bytes.try_into().unwrap());
+        }
+        for (row, row_bytes) in sketch.table.iter_mut().zip(table.chunks_exact(width * 8)) {
+            for (counter, bytes) in row.iter_mut().zip(row_bytes.chunks_exact(8)) {
+                *counter = u64::from_le_bytes(bytes.try_into().unwrap());
+            }
+        }
+        Some(sketch)
     }
 }
 
@@ -249,4 +303,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_parts_round_trip() {
+        let mut cms = CountMinSketch::with_dimensions(100, 4);
+        // A seed that is not the default for its row must survive the round trip.
+        cms.seeds[1] = 12345;
+        cms.add(b"apple", 5);
+        cms.add(b"banana", 3);
+        cms.add(b"cherry", 10);
+
+        let seeds = cms.seed_bytes();
+        let table = cms.table_bytes();
+        let restored =
+            CountMinSketch::from_parts(100, 4, cms.total_count(), &seeds, &table).unwrap();
+
+        assert_eq!(restored.total_count(), cms.total_count());
+        assert_eq!(restored.estimate(b"apple"), cms.estimate(b"apple"));
+        assert_eq!(restored.estimate(b"banana"), cms.estimate(b"banana"));
+        assert_eq!(restored.estimate(b"cherry"), cms.estimate(b"cherry"));
+
+        // Wrong seeds or table length and zero dimensions are rejected.
+        assert!(CountMinSketch::from_parts(100, 4, 0, &seeds[8..], &table).is_none());
+        assert!(CountMinSketch::from_parts(101, 4, 0, &seeds, &table).is_none());
+        assert!(CountMinSketch::from_parts(0, 4, 0, &[], &[]).is_none());
+        assert!(CountMinSketch::from_parts(usize::MAX, 4, 0, &seeds, &table).is_none());
+    }
 }
