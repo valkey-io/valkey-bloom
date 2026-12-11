@@ -270,7 +270,7 @@ The bloom commands which involve adding items or checking the existence of items
 
 In case of scalable bloom filters, with every scale out, we increase the number of checks (using hash functions of each sub filter) performed during any add / exists operation. For this reason, it is recommended that users choose a capacity and expansion rate after evaluating the use case / workload to avoid several scale outs and reduce the number of checks.
 
-The other bloom filter commands are O(1) time complexity: BF.CARD, BF.INFO, BF.RESERVE, and BF.INSERT (when no items are provided).
+BF.RESERVE is O(1), and so is BF.INSERT with no items and no VALIDATESCALETO. BF.CARD and BF.INFO are O(F), where F is the number of sub filters. On a scalable filter, a full BF.INFO and BF.INFO MAXSCALEDCAPACITY also simulate every scale out the filter can still reach, and BF.INSERT with VALIDATESCALETO simulates scale outs up to the requested capacity.
 
 ## Monitoring 
 
