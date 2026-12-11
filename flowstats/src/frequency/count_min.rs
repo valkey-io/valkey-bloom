@@ -143,9 +143,19 @@ impl CountMinSketch {
         min_count
     }
 
+    fn weighted_add(a: u64, b: u64, weight: u64) -> Result<u64, MergeError> {
+        let product = b.checked_mul(weight).ok_or(MergeError::Overflow)?;
+        let sum = a.checked_add(product).ok_or(MergeError::Overflow)?;
+        if sum > i64::MAX as u64 {
+            return Err(MergeError::Overflow);
+        }
+        Ok(sum)
+    }
+
     /// Merge another sketch into this one by adding its counters element-wise
     ///
     /// Returns an error if the two sketches do not have the same width and depth.
+    /// Returns an error if the counter goes above MAX::i64
     pub fn merge(&mut self, other: &Self, weight: u64) -> Result<(), MergeError> {
         if self.width != other.width || self.depth != other.depth {
             return Err(MergeError::IncompatibleConfig {
@@ -156,7 +166,8 @@ impl CountMinSketch {
 
         for row in 0..self.depth {
             for col in 0..self.width {
-                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col].saturating_mul(weight));
+                let resulting_count = Self::weighted_add(self.table[row][col], other.table[row][col], weight)?;
+                self.table[row][col] = resulting_count 
             }
         }
 
@@ -248,5 +259,4 @@ mod tests {
             assert!(estimate >= 100, "item {} estimate {} < 100", i, estimate);
         }
     }
-
 }
