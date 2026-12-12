@@ -315,6 +315,15 @@ mod tests {
     }
 
     #[test]
+    fn test_fail_merge_with_overflow_counter() {
+        let mut dest = CountMinSketch::with_dimensions(1000, 5);
+        let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
+        cms1.add("a".as_bytes(), 10);
+        let result = dest.merge(&cms1, u64::MAX);
+        assert_eq!(result, Err(MergeError::Overflow));
+    }
+
+    #[test]
     fn test_parts_round_trip() {
         let mut cms = CountMinSketch::with_dimensions(100, 4);
         // A seed that is not the default for its row must survive the round trip.

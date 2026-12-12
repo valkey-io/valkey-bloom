@@ -1,4 +1,5 @@
 use flowstats::CountMinSketch;
+use flowstats::MergeError;
 
 /// Client Errors
 pub const ERROR: &str = "ERROR";
@@ -14,6 +15,7 @@ pub const KEY_EXISTS: &str = "ERR Target key name already exists.";
 pub const BAD_INCREMENT: &str = "ERR bad increment";
 pub const INVALID_INFO_VALUE: &str = "ERR invalid information value";
 pub const MERGE_FAILURE: &str = "ERR width / depth is not equal across sketches";
+pub const MERGE_FAILED_WITH_OVERFLOW: &str = "ERR counter or total_count overflowed max size";
 
 ///Keyspace Notification Events
 pub const INITBYPROB_EVENT: &str = "countminsketch.initbyprob";
@@ -28,6 +30,7 @@ pub enum CMSError {
     InvalidErrorRate,
     InvalidProbability,
     MergeFailed,
+    MergedFailedWithOverflow,
 }
 
 impl CMSError {
@@ -38,6 +41,7 @@ impl CMSError {
             CMSError::InvalidErrorRate => ERROR_RATE_RANGE,
             CMSError::InvalidProbability => PROBABILITY_RANGE,
             CMSError::MergeFailed => MERGE_FAILURE,
+            CMSError::MergedFailedWithOverflow => MERGE_FAILED_WITH_OVERFLOW,
         }
     }
 }
@@ -105,7 +109,7 @@ impl CMSObject {
         self.cms.estimate_item(item)
     }
 
-    /// Merges the current CMS structure with a list of others as well as their weights.  Weights are NOT applied yet or implemented.
+    /// Merges the current CMS structure with a list of others as well as their weights.
     /// The values in each index of each of the K arrays internally then are added together into a single CMS structure.  
     pub fn merge(&mut self, sketches_and_weights: &[(&CMSObject, u64)]) -> Result<(), CMSError> {
         //Pre-check this so dest is the same size as the others.
@@ -122,7 +126,13 @@ impl CMSObject {
         for (cms, weight) in sketches_and_weights {
             starting_sketch
                 .merge(&cms.cms.sketch, weight.to_owned())
-                .map_err(|_| CMSError::MergeFailed)?;
+                .map_err(|e| match e {
+                    MergeError::IncompatibleConfig {
+                        expected: _,
+                        found: _,
+                    } => CMSError::MergeFailed,
+                    MergeError::Overflow => CMSError::MergeFailed,
+                })?;
         }
 
         self.cms = CMS {
