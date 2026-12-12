@@ -1,4 +1,5 @@
 use flowstats::CountMinSketch;
+use flowstats::MergeError;
 
 /// Client Errors
 pub const ERROR: &str = "ERROR";
@@ -14,6 +15,7 @@ pub const KEY_EXISTS: &str = "ERR Target key name already exists.";
 pub const BAD_INCREMENT: &str = "ERR bad increment";
 pub const INVALID_INFO_VALUE: &str = "ERR invalid information value";
 pub const MERGE_FAILURE: &str = "ERR width / depth is not equal across sketches";
+pub const MERGE_FAILED_WITH_OVERFLOW: &str = "ERR counter or total_count overflowed max size";
 
 ///Keyspace Notification Events
 pub const INITBYPROB_EVENT: &str = "countminsketch.initbyprob";
@@ -28,6 +30,7 @@ pub enum CMSError {
     InvalidErrorRate,
     InvalidProbability,
     MergeFailed,
+    MergedFailedWithOverflow,
 }
 
 impl CMSError {
@@ -38,6 +41,7 @@ impl CMSError {
             CMSError::InvalidErrorRate => ERROR_RATE_RANGE,
             CMSError::InvalidProbability => PROBABILITY_RANGE,
             CMSError::MergeFailed => MERGE_FAILURE,
+            CMSError::MergedFailedWithOverflow => MERGE_FAILED_WITH_OVERFLOW,
         }
     }
 }
@@ -105,9 +109,9 @@ impl CMSObject {
         self.cms.estimate_item(item)
     }
 
-    /// Merges the current CMS structure with a list of others as well as their weights.  Weights are NOT applied yet or implemented.
+    /// Merges the current CMS structure with a list of others as well as their weights.
     /// The values in each index of each of the K arrays internally then are added together into a single CMS structure.  
-    pub fn merge(&mut self, sketches_and_weights: &[(&CMSObject, f64)]) -> Result<(), CMSError> {
+    pub fn merge(&mut self, sketches_and_weights: &[(&CMSObject, u64)]) -> Result<(), CMSError> {
         //Pre-check this so dest is the same size as the others.
         if sketches_and_weights
             .iter()
@@ -116,20 +120,23 @@ impl CMSObject {
             return Err(CMSError::MergeFailed);
         }
 
-        let (head, tail) = sketches_and_weights
-            .split_first()
-            .ok_or(CMSError::MergeFailed)?;
+        let mut starting_sketch =
+            CountMinSketch::with_dimensions(self.width as usize, self.depth as usize);
 
-        let mut merged_sketch = head.0.cms.sketch.clone();
-
-        for (cms, _weight) in tail.iter() {
-            merged_sketch
-                .merge(&cms.cms.sketch)
-                .map_err(|_| CMSError::MergeFailed)?;
+        for (cms, weight) in sketches_and_weights {
+            starting_sketch
+                .merge(&cms.cms.sketch, weight.to_owned())
+                .map_err(|e| match e {
+                    MergeError::IncompatibleConfig {
+                        expected: _,
+                        found: _,
+                    } => CMSError::MergeFailed,
+                    MergeError::Overflow => CMSError::MergeFailed,
+                })?;
         }
 
         self.cms = CMS {
-            sketch: merged_sketch,
+            sketch: starting_sketch,
         };
 
         Ok(())

@@ -42,4 +42,3 @@ pub mod frequency;
 
 #[cfg(feature = "frequency")]
 pub use frequency::CountMinSketch;
-

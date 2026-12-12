@@ -12,13 +12,24 @@ use alloc::string::String;
 pub enum MergeError {
     /// Sketches have incompatible configurations
     IncompatibleConfig { expected: String, found: String },
+    Overflow
 }
 
 impl core::fmt::Display for MergeError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             MergeError::IncompatibleConfig { expected, found } => {
-                write!(f, "incompatible config: expected {}, found {}", expected, found)
+                write!(
+                    f,
+                    "incompatible config: expected {}, found {}",
+                    expected, found
+                )
+            }
+            MergeError::Overflow => {
+                write!(
+                    f,
+                    "during merge counter(s) went above i64::MAX"
+                )
             }
         }
     }

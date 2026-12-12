@@ -143,10 +143,20 @@ impl CountMinSketch {
         min_count
     }
 
-    /// Merge another sketch into this one by adding its counters element-wise.  No weighting applied yet.
+    fn weighted_add(a: u64, b: u64, weight: u64) -> Result<u64, MergeError> {
+        let product = b.checked_mul(weight).ok_or(MergeError::Overflow)?;
+        let sum = a.checked_add(product).ok_or(MergeError::Overflow)?;
+        if sum > i64::MAX as u64 {
+            return Err(MergeError::Overflow);
+        }
+        Ok(sum)
+    }
+
+    /// Merge another sketch into this one by adding its counters element-wise
     ///
     /// Returns an error if the two sketches do not have the same width and depth.
-    pub fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
+    /// Returns an error if the counter goes above MAX::i64
+    pub fn merge(&mut self, other: &Self, weight: u64) -> Result<(), MergeError> {
         if self.width != other.width || self.depth != other.depth {
             return Err(MergeError::IncompatibleConfig {
                 expected: format!("{}x{}", self.width, self.depth),
@@ -156,11 +166,12 @@ impl CountMinSketch {
 
         for row in 0..self.depth {
             for col in 0..self.width {
-                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col]);
+                let resulting_count = Self::weighted_add(self.table[row][col], other.table[row][col], weight)?;
+                self.table[row][col] = resulting_count;
             }
         }
 
-        self.total_count += other.total_count;
+        self.total_count += other.total_count.saturating_mul(weight);
 
         Ok(())
     }
@@ -261,7 +272,7 @@ mod tests {
         cms1.add(b"apple", 5);
         cms2.add(b"banana", 3);
 
-        cms1.merge(&cms2).unwrap();
+        cms1.merge(&cms2, 1).unwrap();
 
         assert!(cms1.estimate(b"apple") >= 5);
         assert!(cms1.estimate(b"banana") >= 3);
@@ -273,7 +284,7 @@ mod tests {
         let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
         let cms2 = CountMinSketch::with_dimensions(2000, 5);
 
-        assert!(cms1.merge(&cms2).is_err());
+        assert!(cms1.merge(&cms2, 1).is_err());
     }
 
     #[test]
@@ -301,6 +312,15 @@ mod tests {
             // Should be at least 100, and not more than 100 + error_bound
             assert!(estimate >= 100, "item {} estimate {} < 100", i, estimate);
         }
+    }
+
+    #[test]
+    fn test_fail_merge_with_overflow_counter() {
+        let mut dest = CountMinSketch::with_dimensions(1000, 5);
+        let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
+        cms1.add("a".as_bytes(), 10);
+        let result = dest.merge(&cms1, u64::MAX);
+        assert_eq!(result, Err(MergeError::Overflow));
     }
 
     #[test]
