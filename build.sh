@@ -53,6 +53,8 @@ echo "Running cargo and clippy format checks..."
 cargo fmt --check
 cargo clippy --profile release --all-targets -- -D clippy::all
 
+echo "Running flowstats unit tests..."
+cargo test --manifest-path flowstats/Cargo.toml
 
 echo "Running unit tests..."
 cargo test --features enable-system-alloc

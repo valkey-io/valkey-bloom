@@ -143,24 +143,45 @@ impl CountMinSketch {
         min_count
     }
 
-    /// Merge another sketch into this one by adding its counters element-wise.  No weighting applied yet.
+    //Checked weighting where being above i64::MAX would fail the CMS.INFO call because of a cast.
+    fn weighted_add(a: u64, b: u64, weight: u64) -> Result<u64, MergeError> {
+        let product = b.checked_mul(weight).ok_or(MergeError::Overflow)?;
+        let sum = a.checked_add(product).ok_or(MergeError::Overflow)?;
+        if sum > i64::MAX as u64 {
+            return Err(MergeError::Overflow);
+        }
+        Ok(sum)
+    }
+
+    /// Merge another sketch into this one by adding its counters element-wise
     ///
     /// Returns an error if the two sketches do not have the same width and depth.
-    pub fn merge(&mut self, other: &Self) -> Result<(), MergeError> {
+    /// Returns an error if the counter goes above MAX::i64
+    pub fn merge(&mut self, other: &Self, weight: u64) -> Result<(), MergeError> {
         if self.width != other.width || self.depth != other.depth {
             return Err(MergeError::IncompatibleConfig {
                 expected: format!("{}x{}", self.width, self.depth),
-                found: format!("{}x{}", other.width, other.depth),
+                found: format!("{}x{}", other.width, other.depth,),
             });
         }
 
+        //Sketches should be the same seeding as to be equivalent to merge.
+        if self.seeds != other.seeds {
+            return Err(MergeError::NotEqualSeeds);
+        }
+
+        //Weight total count and add them together.  Checked on i64::MAX because of casting in CMS.INFO
+        let sum = Self::weighted_add(self.total_count, other.total_count, weight)?;
+
         for row in 0..self.depth {
             for col in 0..self.width {
-                self.table[row][col] = self.table[row][col].saturating_add(other.table[row][col]);
+                let resulting_count =
+                    Self::weighted_add(self.table[row][col], other.table[row][col], weight)?;
+                self.table[row][col] = resulting_count;
             }
         }
 
-        self.total_count += other.total_count;
+        self.total_count = sum;
 
         Ok(())
     }
@@ -171,7 +192,6 @@ impl CountMinSketch {
             + self.depth * self.width * core::mem::size_of::<u64>()
             + self.seeds.len() * core::mem::size_of::<u64>()
     }
-
 
     /// The counters as little-endian bytes, row by row.
     pub fn table_bytes(&self) -> Vec<u8> {
@@ -261,7 +281,7 @@ mod tests {
         cms1.add(b"apple", 5);
         cms2.add(b"banana", 3);
 
-        cms1.merge(&cms2).unwrap();
+        cms1.merge(&cms2, 1).unwrap();
 
         assert!(cms1.estimate(b"apple") >= 5);
         assert!(cms1.estimate(b"banana") >= 3);
@@ -273,7 +293,7 @@ mod tests {
         let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
         let cms2 = CountMinSketch::with_dimensions(2000, 5);
 
-        assert!(cms1.merge(&cms2).is_err());
+        assert!(cms1.merge(&cms2, 1).is_err());
     }
 
     #[test]
@@ -301,6 +321,20 @@ mod tests {
             // Should be at least 100, and not more than 100 + error_bound
             assert!(estimate >= 100, "item {} estimate {} < 100", i, estimate);
         }
+    }
+
+    #[test]
+    fn test_fail_merge_with_overflow_total_count() {
+        let mut dest = CountMinSketch::with_dimensions(1000, 5);
+        let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
+        let mut cms2 = CountMinSketch::with_dimensions(1000, 5);
+        cms1.add("a".as_bytes(), 10);
+        cms2.add("dfasdf".as_bytes(), i64::MAX as u64 - 9);
+        let result = dest.merge(&cms1, 1);
+        let result2 = dest.merge(&cms2, 1);
+        assert_eq!(result, Ok(()));
+        //Overflows from total_count i64::MAX + 1
+        assert_eq!(result2, Err(MergeError::Overflow));
     }
 
     #[test]

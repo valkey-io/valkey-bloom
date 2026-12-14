@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025 flowstats Contributors
 // SPDX-FileContributor: https://github.com/vnvo/flowstats/blob/v0.1.2/src/benches/benchmarks.rs
 
-
 //! Benchmarks for flowstats algorithms
 //!
 //! Run with: cargo bench
@@ -56,9 +55,6 @@ fn bench_cms(c: &mut Criterion) {
 // Main
 // ============================================================================
 
-criterion_group!(
-    benches,
-    bench_cms,
-);
+criterion_group!(benches, bench_cms,);
 
 criterion_main!(benches);
