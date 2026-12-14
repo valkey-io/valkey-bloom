@@ -131,7 +131,7 @@ impl CMSObject {
                         expected: _,
                         found: _,
                     } => CMSError::MergeFailed,
-                    MergeError::Overflow => CMSError::MergeFailed,
+                    MergeError::Overflow => CMSError::MergedFailedWithOverflow,
                 })?;
         }
 
