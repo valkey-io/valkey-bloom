@@ -120,7 +120,7 @@ impl CountMinSketch {
     }
 
     /// Add count to an item
-    pub fn add(&mut self, item: &[u8], count: u64) {
+    pub fn add(&mut self, item: &[u8], count: u64) { 
         self.total_count += count;
 
         for (row, &seed) in self.seeds.iter().enumerate() {
@@ -165,14 +165,7 @@ impl CountMinSketch {
             });
         }
 
-        for row in 0..self.depth {
-            for col in 0..self.width {
-                let resulting_count =
-                    Self::weighted_add(self.table[row][col], other.table[row][col], weight)?;
-                self.table[row][col] = resulting_count;
-            }
-        }
-
+        //Before mutating anything make sure we're safe from overflows
         //Weight total count and add them together.  Checked on i64::MAX because of casting in CMS.INFO
         let total_count_weighted = other
             .total_count
@@ -185,7 +178,19 @@ impl CountMinSketch {
             return Err(MergeError::Overflow);
         }
 
+        //Mutate the copy.  If failure happens then we won't have a partially merged state.
+        let mut table_copy = self.table.clone();
+        
+        for row in 0..self.depth {
+            for col in 0..self.width {
+                let resulting_count =
+                    Self::weighted_add(table_copy[row][col], other.table[row][col], weight)?;
+                table_copy[row][col] = resulting_count;
+            }
+        }
+
         self.total_count = sum;
+        self.table = table_copy;
 
         Ok(())
     }
@@ -328,12 +333,17 @@ mod tests {
     }
 
     #[test]
-    fn test_fail_merge_with_overflow_counter() {
+    fn test_fail_merge_with_overflow_total_count() {
         let mut dest = CountMinSketch::with_dimensions(1000, 5);
         let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
+        let mut cms2 = CountMinSketch::with_dimensions(1000, 5);
         cms1.add("a".as_bytes(), 10);
-        let result = dest.merge(&cms1, u64::MAX);
-        assert_eq!(result, Err(MergeError::Overflow));
+        cms2.add("dfasdf".as_bytes(), i64::MAX as u64 - 9);
+        let result = dest.merge(&cms1, 1);
+        let result2 = dest.merge(&cms2, 1);
+        assert_eq!(result, Ok(()));
+        //Overflows from total_count i64::MAX + 1 
+        assert_eq!(result2, Err(MergeError::Overflow));
     }
 
     #[test]
@@ -361,4 +371,5 @@ mod tests {
         assert!(CountMinSketch::from_parts(0, 4, 0, &[], &[]).is_none());
         assert!(CountMinSketch::from_parts(usize::MAX, 4, 0, &seeds, &table).is_none());
     }
+
 }
