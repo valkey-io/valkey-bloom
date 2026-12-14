@@ -16,6 +16,7 @@ pub const BAD_INCREMENT: &str = "ERR bad increment";
 pub const INVALID_INFO_VALUE: &str = "ERR invalid information value";
 pub const MERGE_FAILURE: &str = "ERR width / depth is not equal across sketches";
 pub const MERGE_FAILED_WITH_OVERFLOW: &str = "ERR counter or total_count overflowed max size";
+pub const MERGE_FAILED_NOT_EQUAL_SEEDS: &str = "ERR seeds not equal across sketches";
 
 ///Keyspace Notification Events
 pub const INITBYPROB_EVENT: &str = "countminsketch.initbyprob";
@@ -31,6 +32,7 @@ pub enum CMSError {
     InvalidProbability,
     MergeFailed,
     MergedFailedWithOverflow,
+    MergeFailedNotEqualSeeds,
 }
 
 impl CMSError {
@@ -42,6 +44,7 @@ impl CMSError {
             CMSError::InvalidProbability => PROBABILITY_RANGE,
             CMSError::MergeFailed => MERGE_FAILURE,
             CMSError::MergedFailedWithOverflow => MERGE_FAILED_WITH_OVERFLOW,
+            CMSError::MergeFailedNotEqualSeeds => MERGE_FAILED_NOT_EQUAL_SEEDS,
         }
     }
 }
@@ -129,6 +132,7 @@ impl CMSObject {
                 .map_err(|e| match e {
                     MergeError::IncompatibleConfig { .. } => CMSError::MergeFailed,
                     MergeError::Overflow => CMSError::MergedFailedWithOverflow,
+                    MergeError::NotEqualSeeds => CMSError::MergeFailedNotEqualSeeds,
                 })?;
         }
 

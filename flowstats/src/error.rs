@@ -16,6 +16,7 @@ pub enum MergeError {
         found: String,
     },
     Overflow,
+    NotEqualSeeds,
 }
 
 impl core::fmt::Display for MergeError {
@@ -30,6 +31,9 @@ impl core::fmt::Display for MergeError {
             }
             MergeError::Overflow => {
                 write!(f, "during merge counter(s) went above i64::MAX")
+            }
+            MergeError::NotEqualSeeds => {
+                write!(f, "during merge sketches had not-equal seeds")
             }
         }
     }
