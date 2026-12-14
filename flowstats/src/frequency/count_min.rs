@@ -158,24 +158,20 @@ impl CountMinSketch {
     /// Returns an error if the two sketches do not have the same width and depth.
     /// Returns an error if the counter goes above MAX::i64
     pub fn merge(&mut self, other: &Self, weight: u64) -> Result<(), MergeError> {
-        if self.width != other.width || self.depth != other.depth {
+        if self.width != other.width || self.depth != other.depth || self.seeds != other.seeds {
             return Err(MergeError::IncompatibleConfig {
                 expected: format!("{}x{}", self.width, self.depth),
-                found: format!("{}x{}", other.width, other.depth),
+                found: format!(
+                    "{}x{} same seeds in both: {}",
+                    other.width,
+                    other.depth,
+                    self.seeds == other.seeds
+                ),
             });
         }
 
         //Weight total count and add them together.  Checked on i64::MAX because of casting in CMS.INFO
-        let total_count_weighted = other
-            .total_count
-            .checked_mul(weight)
-            .ok_or(MergeError::Overflow)?;
-        let sum = total_count_weighted
-            .checked_add(self.total_count)
-            .ok_or(MergeError::Overflow)?;
-        if sum > i64::MAX as u64 {
-            return Err(MergeError::Overflow);
-        }
+        let sum = Self::weighted_add(self.total_count, other.total_count, weight)?;
 
         for row in 0..self.depth {
             for col in 0..self.width {
