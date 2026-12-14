@@ -143,6 +143,7 @@ impl CountMinSketch {
         min_count
     }
 
+    //Checked weighting where being above i64::MAX would fail the CMS.INFO call because of a cast.
     fn weighted_add(a: u64, b: u64, weight: u64) -> Result<u64, MergeError> {
         let product = b.checked_mul(weight).ok_or(MergeError::Overflow)?;
         let sum = a.checked_add(product).ok_or(MergeError::Overflow)?;
@@ -166,12 +167,25 @@ impl CountMinSketch {
 
         for row in 0..self.depth {
             for col in 0..self.width {
-                let resulting_count = Self::weighted_add(self.table[row][col], other.table[row][col], weight)?;
+                let resulting_count =
+                    Self::weighted_add(self.table[row][col], other.table[row][col], weight)?;
                 self.table[row][col] = resulting_count;
             }
         }
 
-        self.total_count += other.total_count.saturating_mul(weight);
+        //Weight total count and add them together.  Checked on i64::MAX because of casting in CMS.INFO
+        let total_count_weighted = other
+            .total_count
+            .checked_mul(weight)
+            .ok_or(MergeError::Overflow)?;
+        let sum = total_count_weighted
+            .checked_add(self.total_count)
+            .ok_or(MergeError::Overflow)?;
+        if sum > i64::MAX as u64 {
+            return Err(MergeError::Overflow);
+        }
+
+        self.total_count = sum;
 
         Ok(())
     }
@@ -182,7 +196,6 @@ impl CountMinSketch {
             + self.depth * self.width * core::mem::size_of::<u64>()
             + self.seeds.len() * core::mem::size_of::<u64>()
     }
-
 
     /// The counters as little-endian bytes, row by row.
     pub fn table_bytes(&self) -> Vec<u8> {

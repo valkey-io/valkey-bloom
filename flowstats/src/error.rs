@@ -11,8 +11,11 @@ use alloc::string::String;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeError {
     /// Sketches have incompatible configurations
-    IncompatibleConfig { expected: String, found: String },
-    Overflow
+    IncompatibleConfig {
+        expected: String,
+        found: String,
+    },
+    Overflow,
 }
 
 impl core::fmt::Display for MergeError {
@@ -26,10 +29,7 @@ impl core::fmt::Display for MergeError {
                 )
             }
             MergeError::Overflow => {
-                write!(
-                    f,
-                    "during merge counter(s) went above i64::MAX"
-                )
+                write!(f, "during merge counter(s) went above i64::MAX")
             }
         }
     }
