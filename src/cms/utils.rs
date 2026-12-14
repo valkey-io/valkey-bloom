@@ -127,10 +127,7 @@ impl CMSObject {
             starting_sketch
                 .merge(&cms.cms.sketch, weight.to_owned())
                 .map_err(|e| match e {
-                    MergeError::IncompatibleConfig {
-                        expected: _,
-                        found: _,
-                    } => CMSError::MergeFailed,
+                    MergeError::IncompatibleConfig { .. } => CMSError::MergeFailed,
                     MergeError::Overflow => CMSError::MergedFailedWithOverflow,
                 })?;
         }
