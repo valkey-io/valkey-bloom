@@ -360,6 +360,26 @@ mod tests {
     }
 
     #[test]
+    fn test_fail_add_with_overflow_from_total_count_across_items() {
+        // Each item's count is a quarter of i64::MAX, so no single counter can overflow.
+        // Four of them sum to i64::MAX - 3, and the fifth overflows total_count.
+        let quarter = i64::MAX as u64 / 4;
+        let mut cms = CountMinSketch::with_dimensions(1000, 5);
+
+        for item in ["a", "b", "c", "d"] {
+            assert!(cms.add(item.as_bytes(), quarter).is_ok());
+        }
+        assert_eq!(cms.total_count(), 4 * quarter);
+
+        let r = cms.add("e".as_bytes(), quarter);
+        assert_eq!(r.unwrap_err(), AddError::Overflow);
+
+        // A failed add leaves the sketch unchanged.
+        assert_eq!(cms.total_count(), 4 * quarter);
+        assert_eq!(cms.estimate("e".as_bytes()), 0);
+    }
+
+    #[test]
     fn test_parts_round_trip() {
         let mut cms = CountMinSketch::with_dimensions(100, 4);
         // A seed that is not the default for its row must survive the round trip.
