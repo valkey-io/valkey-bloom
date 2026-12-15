@@ -34,7 +34,7 @@ extern crate alloc;
 mod error;
 mod math;
 
-pub use error::MergeError;
+pub use error::{AddError, MergeError};
 
 #[cfg(feature = "frequency")]
 #[cfg_attr(docsrs, doc(cfg(feature = "frequency")))]

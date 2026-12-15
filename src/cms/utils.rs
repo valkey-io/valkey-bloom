@@ -1,5 +1,5 @@
 use flowstats::CountMinSketch;
-use flowstats::MergeError;
+use flowstats::{MergeError, AddError};
 
 /// Client Errors
 pub const ERROR: &str = "ERROR";
@@ -15,7 +15,7 @@ pub const KEY_EXISTS: &str = "ERR Target key name already exists.";
 pub const BAD_INCREMENT: &str = "ERR bad increment";
 pub const INVALID_INFO_VALUE: &str = "ERR invalid information value";
 pub const MERGE_FAILURE: &str = "ERR width / depth is not equal across sketches";
-pub const MERGE_FAILED_WITH_OVERFLOW: &str = "ERR counter or total_count overflowed max size";
+pub const FAILED_WITH_OVERFLOW: &str = "ERR counter or total_count overflowed max size";
 pub const MERGE_FAILED_NOT_EQUAL_SEEDS: &str = "ERR seeds not equal across sketches";
 
 ///Keyspace Notification Events
@@ -33,6 +33,7 @@ pub enum CMSError {
     MergeFailed,
     MergedFailedWithOverflow,
     MergeFailedNotEqualSeeds,
+    AddFailedOverflow,
 }
 
 impl CMSError {
@@ -43,8 +44,9 @@ impl CMSError {
             CMSError::InvalidErrorRate => ERROR_RATE_RANGE,
             CMSError::InvalidProbability => PROBABILITY_RANGE,
             CMSError::MergeFailed => MERGE_FAILURE,
-            CMSError::MergedFailedWithOverflow => MERGE_FAILED_WITH_OVERFLOW,
+            CMSError::MergedFailedWithOverflow => FAILED_WITH_OVERFLOW,
             CMSError::MergeFailedNotEqualSeeds => MERGE_FAILED_NOT_EQUAL_SEEDS,
+            CMSError::AddFailedOverflow => FAILED_WITH_OVERFLOW,
         }
     }
 }
@@ -102,9 +104,8 @@ impl CMSObject {
 
     /// Increases the count for the item given by the amount of the increment.
     /// Note that this currently has to call estimate to get the count back for that item.
-    pub fn increment_by(&mut self, item: &[u8], increment: u64) -> u64 {
-        self.cms.increment_item(item, increment);
-        self.cms.estimate_item(item)
+    pub fn increment_by(&mut self, item: &[u8], increment: u64) -> Result<u64, CMSError> {
+        self.cms.increment_item(item, increment).map(|_| self.cms.estimate_item(item))
     }
 
     /// Gives back the estimated count, or frequency, for the given item.
@@ -174,7 +175,7 @@ impl CMS {
         Ok(CMS { sketch: cms })
     }
 
-    pub fn increment_item(&mut self, item: &[u8], increment: u64) {
+    pub fn increment_item(&mut self, item: &[u8], increment: u64) -> Result<(), AddError> {
         self.sketch.add(item, increment)
     }
 

@@ -207,7 +207,9 @@ pub fn cms_increment_by(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult 
         None => Err(ValkeyError::nonexistent_key()),
         Some(v) => {
             for (item, increment) in pairs {
-                let count = v.increment_by(item, increment);
+                let count = v
+                    .increment_by(item, increment)
+                    .map_err(|_| ValkeyError::Str(utils::FAILED_WITH_OVERFLOW))?;  //COME BACK
                 results.push(ValkeyValue::Integer(count as i64));
             }
             replicate_and_notify_events(ctx, key, Operation::Increment);
