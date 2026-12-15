@@ -207,7 +207,7 @@ pub fn cms_increment_by(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult 
         None => Err(ValkeyError::nonexistent_key()),
         Some(v) => {
             for (item, increment) in pairs {
-                 match v.increment_by(item, increment) {
+                match v.increment_by(item, increment) {
                     Ok(v) => results.push(ValkeyValue::Integer(v as i64)),
                     Err(a) => results.push(ValkeyValue::SimpleStringStatic(a.as_str())),
                 };
