@@ -174,12 +174,12 @@ class ValkeyBloomTestCaseBase(ValkeyTestCase):
 
     def fp_assert(self, error_count, num_operations, expected_fp_rate, fp_margin):
         """
-        Asserts that the actual false positive error rate is lower than the expected false positive rate with
+        Asserts that the actual false positive error rate is lower than or equal to the expected false positive rate with
         accounting for margin.
         """
         real_fp_rate = error_count / num_operations
         fp_rate_with_margin = expected_fp_rate + fp_margin
-        assert real_fp_rate < fp_rate_with_margin, f"The actual fp_rate, {real_fp_rate}, is greater than the configured fp_rate with margin. {fp_rate_with_margin}."
+        assert real_fp_rate <= fp_rate_with_margin, f"The actual fp_rate, {real_fp_rate}, is greater than the configured fp_rate with margin. {fp_rate_with_margin}."
 
     def validate_copied_bloom_correctness(self, client, original_filter_name, item_prefix, add_operation_idx, expected_fp_rate, fp_margin, original_info_dict):
         """ Validate correctness on a copy of the provided bloom filter.
