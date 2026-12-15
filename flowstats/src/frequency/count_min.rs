@@ -122,13 +122,14 @@ impl CountMinSketch {
     /// Add count to an item
     pub fn add(&mut self, item: &[u8], count: u64) -> Result<(), AddError> {
         let total = Self::weighted_add(self.total_count, count, 1).ok_or(AddError::Overflow)?;
-        
+
         let mut table_copy = self.table.clone();
 
         for (row, &seed) in self.seeds.iter().enumerate() {
             let hash = xxh3_64_with_seed(item, seed);
             let col = (hash as usize) % self.width;
-            let checked_counter = Self::weighted_add(table_copy[row][col], count, 1).ok_or(AddError::Overflow)?;
+            let checked_counter =
+                Self::weighted_add(table_copy[row][col], count, 1).ok_or(AddError::Overflow)?;
             table_copy[row][col] = checked_counter
         }
 
@@ -346,6 +347,16 @@ mod tests {
         assert_eq!(result, Ok(()));
         //Overflows from total_count i64::MAX + 1
         assert_eq!(result2, Err(MergeError::Overflow));
+    }
+
+    #[test]
+    fn test_fail_add_with_overflow() {
+        let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
+        let r = cms1.add("a".as_bytes(), i64::MAX as u64);
+        //Adding max i64 is fine.  One more will overflow.
+        assert!(r.is_ok());
+        let r2 = cms1.add("a".as_bytes(), 1);
+        assert_eq!(r2.unwrap_err(), AddError::Overflow);
     }
 
     #[test]

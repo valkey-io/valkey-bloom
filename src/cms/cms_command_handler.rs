@@ -207,10 +207,10 @@ pub fn cms_increment_by(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult 
         None => Err(ValkeyError::nonexistent_key()),
         Some(v) => {
             for (item, increment) in pairs {
-                let count = v
-                    .increment_by(item, increment)
-                    .map_err(|_| ValkeyError::Str(utils::FAILED_WITH_OVERFLOW))?;  //COME BACK
-                results.push(ValkeyValue::Integer(count as i64));
+                 match v.increment_by(item, increment) {
+                    Ok(v) => results.push(ValkeyValue::Integer(v as i64)),
+                    Err(a) => results.push(ValkeyValue::SimpleStringStatic(a.as_str())),
+                };
             }
             replicate_and_notify_events(ctx, key, Operation::Increment);
             Ok(ValkeyValue::Array(results))

@@ -105,7 +105,7 @@ impl CMSObject {
     /// Increases the count for the item given by the amount of the increment.
     /// Note that this currently has to call estimate to get the count back for that item.
     pub fn increment_by(&mut self, item: &[u8], increment: u64) -> Result<u64, CMSError> {
-        self.cms.increment_item(item, increment).map(|_| self.cms.estimate_item(item))
+        self.cms.increment_item(item, increment).map(|_| self.cms.estimate_item(item)).map_err(|_| CMSError::AddFailedOverflow)
     }
 
     /// Gives back the estimated count, or frequency, for the given item.
