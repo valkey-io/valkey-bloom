@@ -18,6 +18,8 @@ pub const MERGE_FAILURE: &str = "ERR width / depth is not equal across sketches"
 pub const FAILED_WITH_OVERFLOW: &str = "ERR counter or total_count overflowed max size";
 pub const MERGE_FAILED_NOT_EQUAL_SEEDS: &str = "ERR seeds not equal across sketches";
 
+pub const INCRBY_ADD_OVERFLOW: &str = "CMS: INCRBY overflow";
+
 ///Keyspace Notification Events
 pub const INITBYPROB_EVENT: &str = "countminsketch.initbyprob";
 pub const INITBYDIM_EVENT: &str = "countminsketch.initbydim";
@@ -46,7 +48,7 @@ impl CMSError {
             CMSError::MergeFailed => MERGE_FAILURE,
             CMSError::MergedFailedWithOverflow => FAILED_WITH_OVERFLOW,
             CMSError::MergeFailedNotEqualSeeds => MERGE_FAILED_NOT_EQUAL_SEEDS,
-            CMSError::AddFailedOverflow => FAILED_WITH_OVERFLOW,
+            CMSError::AddFailedOverflow => INCRBY_ADD_OVERFLOW,
         }
     }
 }
