@@ -78,7 +78,29 @@ class TestCMSBasic(ValkeyBloomTestCaseBase):
         assert client.execute_command('CMS.QUERY dest a') == [2]
         assert client.execute_command('CMS.QUERY dest b') == [5]
 
-        
+    def test_incrby_partial_failure(self):
+        client = self.server.get_new_client()
+        module_loaded = False
+        module_list_data = client.execute_command('MODULE LIST')      
+        for module in module_list_data:
+            if (module[b'name'] == b'bf'):
+                module_loaded = True
+                break
+        assert(module_loaded)
+        assert client.execute_command('CMS.INITBYDIM s1 10 5') == b'OK'
+        # "a" fills total_count to i64::MAX, so "b" overflows total_count and only its entry fails.
+        assert client.execute_command('CMS.INCRBY s1 a 9223372036854775807 b 2') == [9223372036854775807, b'ERR counter or total_count overflowed max size']
+        # The failed item leaves total_count unchanged.
+        assert client.execute_command('CMS.INFO s1 COUNT') == 9223372036854775807
+        assert client.execute_command('CMS.QUERY s1 b') == [0]
+
+        assert client.execute_command('CMS.INITBYDIM s2 10 5') == b'OK'
+        # "a" fills count and total count above the i64::MAX and fails while "b" succeeds.
+        assert client.execute_command('CMS.INCRBY s2 a 9223372036854775808 b 2') == [b'ERR counter or total_count overflowed max size', 2]
+        # The failed item leaves total_count unchanged.
+        assert client.execute_command('CMS.INFO s2 COUNT') == 2
+        assert client.execute_command('CMS.QUERY s2 a') == [0]
+
     def test_module_data_type(self):
         # Validate the name of the Module data type.
         client = self.server.get_new_client()

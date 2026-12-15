@@ -129,7 +129,7 @@ impl CountMinSketch {
             let hash = xxh3_64_with_seed(item, seed);
             let col = (hash as usize) % self.width;
             let checked_counter =
-                Self::weighted_add(table_copy[row][col], count, 1).ok_or(AddError::Overflow)?;
+                Self::weighted_add(self.table[row][col], count, 1).ok_or(AddError::Overflow)?;
             table_copy[row][col] = checked_counter
         }
 
