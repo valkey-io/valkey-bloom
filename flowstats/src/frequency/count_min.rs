@@ -7,7 +7,7 @@
 //! The Count-Min Sketch is a probabilistic data structure for estimating
 //! the frequency of elements in a data stream.
 
-use crate::error::MergeError;
+use crate::error::{AddError, MergeError};
 use crate::math;
 use xxhash_rust::xxh3::xxh3_64_with_seed;
 
@@ -120,14 +120,20 @@ impl CountMinSketch {
     }
 
     /// Add count to an item
-    pub fn add(&mut self, item: &[u8], count: u64) {
-        self.total_count += count;
-
+    pub fn add(&mut self, item: &[u8], count: u64) -> Result<(), AddError> {
+        let total = Self::weighted_add(self.total_count, count, 1).ok_or(AddError::Overflow)?;
+        let mut cols = Vec::with_capacity(self.depth);
         for (row, &seed) in self.seeds.iter().enumerate() {
             let hash = xxh3_64_with_seed(item, seed);
             let col = (hash as usize) % self.width;
-            self.table[row][col] = self.table[row][col].saturating_add(count);
+            Self::weighted_add(self.table[row][col], count, 1).ok_or(AddError::Overflow)?;
+            cols.push(col);
         }
+        for (row, col) in cols.into_iter().enumerate() {
+            self.table[row][col] += count;
+        }
+        self.total_count = total;
+        Ok(())
     }
 
     /// Estimate the frequency of an item
@@ -144,13 +150,14 @@ impl CountMinSketch {
     }
 
     //Checked weighting where being above i64::MAX would fail the CMS.INFO call because of a cast.
-    fn weighted_add(a: u64, b: u64, weight: u64) -> Result<u64, MergeError> {
-        let product = b.checked_mul(weight).ok_or(MergeError::Overflow)?;
-        let sum = a.checked_add(product).ok_or(MergeError::Overflow)?;
+    /// Returns None if the weighted sum would exceed i64::MAX.
+    fn weighted_add(a: u64, b: u64, weight: u64) -> Option<u64> {
+        let product = b.checked_mul(weight)?;
+        let sum = a.checked_add(product)?;
         if sum > i64::MAX as u64 {
-            return Err(MergeError::Overflow);
+            return None;
         }
-        Ok(sum)
+        Some(sum)
     }
 
     /// Merge another sketch into this one by adding its counters element-wise
@@ -171,12 +178,14 @@ impl CountMinSketch {
         }
 
         //Weight total count and add them together.  Checked on i64::MAX because of casting in CMS.INFO
-        let sum = Self::weighted_add(self.total_count, other.total_count, weight)?;
+        let sum = Self::weighted_add(self.total_count, other.total_count, weight)
+            .ok_or(MergeError::Overflow)?;
 
         for row in 0..self.depth {
             for col in 0..self.width {
                 let resulting_count =
-                    Self::weighted_add(self.table[row][col], other.table[row][col], weight)?;
+                    Self::weighted_add(self.table[row][col], other.table[row][col], weight)
+                        .ok_or(MergeError::Overflow)?;
                 self.table[row][col] = resulting_count;
             }
         }
@@ -255,10 +264,10 @@ mod tests {
     fn test_basic() {
         let mut cms = CountMinSketch::new(0.01, 0.01);
 
-        cms.add(b"apple", 5);
-        cms.add(b"banana", 3);
-        cms.add(b"cherry", 1);
-        cms.add(b"apple", 2);
+        let _ = cms.add(b"apple", 5);
+        let _ = cms.add(b"banana", 3);
+        let _ = cms.add(b"cherry", 1);
+        let _ = cms.add(b"apple", 2);
 
         // Estimates should be at least the true count
         assert!(cms.estimate(b"apple") >= 7);
@@ -278,8 +287,8 @@ mod tests {
         let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
         let mut cms2 = CountMinSketch::with_dimensions(1000, 5);
 
-        cms1.add(b"apple", 5);
-        cms2.add(b"banana", 3);
+        let _ = cms1.add(b"apple", 5);
+        let _ = cms2.add(b"banana", 3);
 
         cms1.merge(&cms2, 1).unwrap();
 
@@ -310,7 +319,7 @@ mod tests {
         // Add 100,000 items
         for i in 0..100_000 {
             let item = format!("user_{}", i % 1000); // 1000 unique items
-            cms.add(item.as_bytes(), 1);
+            let _ = cms.add(item.as_bytes(), 1);
         }
 
         // Each item should have been added ~100 times
@@ -328,8 +337,8 @@ mod tests {
         let mut dest = CountMinSketch::with_dimensions(1000, 5);
         let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
         let mut cms2 = CountMinSketch::with_dimensions(1000, 5);
-        cms1.add("a".as_bytes(), 10);
-        cms2.add("dfasdf".as_bytes(), i64::MAX as u64 - 9);
+        let _ = cms1.add("a".as_bytes(), 10);
+        let _ = cms2.add("dfasdf".as_bytes(), i64::MAX as u64 - 9);
         let result = dest.merge(&cms1, 1);
         let result2 = dest.merge(&cms2, 1);
         assert_eq!(result, Ok(()));
@@ -338,13 +347,43 @@ mod tests {
     }
 
     #[test]
+    fn test_fail_add_with_overflow() {
+        let mut cms1 = CountMinSketch::with_dimensions(1000, 5);
+        let r = cms1.add("a".as_bytes(), i64::MAX as u64);
+        //Adding max i64 is fine.  One more will overflow.
+        assert!(r.is_ok());
+        let r2 = cms1.add("a".as_bytes(), 1);
+        assert_eq!(r2.unwrap_err(), AddError::Overflow);
+    }
+
+    #[test]
+    fn test_fail_add_with_overflow_from_total_count_across_items() {
+        // Each item's count is a quarter of i64::MAX, so no single counter can overflow.
+        // Four of them sum to i64::MAX - 3, and the fifth overflows total_count.
+        let quarter = i64::MAX as u64 / 4;
+        let mut cms = CountMinSketch::with_dimensions(1000, 5);
+
+        for item in ["a", "b", "c", "d"] {
+            assert!(cms.add(item.as_bytes(), quarter).is_ok());
+        }
+        assert_eq!(cms.total_count(), 4 * quarter);
+
+        let r = cms.add("e".as_bytes(), quarter);
+        assert_eq!(r.unwrap_err(), AddError::Overflow);
+
+        // A failed add leaves the sketch unchanged.
+        assert_eq!(cms.total_count(), 4 * quarter);
+        assert_eq!(cms.estimate("e".as_bytes()), 0);
+    }
+
+    #[test]
     fn test_parts_round_trip() {
         let mut cms = CountMinSketch::with_dimensions(100, 4);
         // A seed that is not the default for its row must survive the round trip.
         cms.seeds[1] = 12345;
-        cms.add(b"apple", 5);
-        cms.add(b"banana", 3);
-        cms.add(b"cherry", 10);
+        let _ = cms.add(b"apple", 5);
+        let _ = cms.add(b"banana", 3);
+        let _ = cms.add(b"cherry", 10);
 
         let seeds = cms.seed_bytes();
         let table = cms.table_bytes();

@@ -39,5 +39,20 @@ impl core::fmt::Display for MergeError {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddError {
+    Overflow,
+}
+
+impl core::fmt::Display for AddError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            AddError::Overflow => write!(f, "during add/increment went above i64::MAX"),
+        }
+    }
+}
+
 #[cfg(feature = "std")]
 impl std::error::Error for MergeError {}
+#[cfg(feature = "std")]
+impl std::error::Error for AddError {}
