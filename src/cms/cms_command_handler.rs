@@ -206,13 +206,20 @@ pub fn cms_increment_by(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult 
     match value {
         None => Err(ValkeyError::nonexistent_key()),
         Some(v) => {
+            let mut success = false;
             for (item, increment) in pairs {
                 match v.increment_by(item, increment) {
-                    Ok(count) => results.push(ValkeyValue::Integer(count as i64)),
+                    Ok(count) => {
+                        success = true;
+                        results.push(ValkeyValue::Integer(count as i64))
+                    }
                     Err(a) => results.push(ValkeyValue::StaticError(a.as_str())),
                 };
             }
-            replicate_and_notify_events(ctx, key, Operation::Increment);
+            //Only replicate and notify if we have any successful increments.
+            if success {
+                replicate_and_notify_events(ctx, key, Operation::Increment);
+            }
             Ok(ValkeyValue::Array(results))
         }
     }
