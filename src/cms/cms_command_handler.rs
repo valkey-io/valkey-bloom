@@ -209,29 +209,35 @@ pub fn cms_increment_by(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult 
         Some(v) => {
             //Keep track of successful item, increment pairs for sending to replication.
             // We don't want to send errors, like what is valid in the output array.
-            
+
             let mut successful_pairs: Vec<&ValkeyString> = Vec::with_capacity(pairs_count + 1);
 
             //Add the key to the command we send for replication
             successful_pairs.push(key);
-            
+
             for (i, (item, increment)) in pairs.iter().enumerate() {
                 match v.increment_by(item, *increment) {
                     Ok(count) => {
                         //Add the item increment pairs to the vector to send for replication
-                        successful_pairs.push(&args[2 + 2*i]);
-                        successful_pairs.push(&args[3 + 2*i]);
-                        
+                        successful_pairs.push(&args[2 + 2 * i]);
+                        successful_pairs.push(&args[3 + 2 * i]);
+
                         results.push(ValkeyValue::Integer(count as i64))
-                    },
+                    }
                     Err(a) => results.push(ValkeyValue::StaticError(a.as_str())),
                 };
             }
             //Only replicate and notify if at least one increment succeeded (produced an Integer result).
             if successful_pairs.len() > 1 {
-               replicate_and_notify_events(ctx, key, Operation::Increment { increments: successful_pairs }); 
+                replicate_and_notify_events(
+                    ctx,
+                    key,
+                    Operation::Increment {
+                        increments: successful_pairs,
+                    },
+                );
             }
-            
+
             Ok(ValkeyValue::Array(results))
         }
     }
