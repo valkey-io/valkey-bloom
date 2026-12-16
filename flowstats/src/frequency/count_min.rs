@@ -122,20 +122,17 @@ impl CountMinSketch {
     /// Add count to an item
     pub fn add(&mut self, item: &[u8], count: u64) -> Result<(), AddError> {
         let total = Self::weighted_add(self.total_count, count, 1).ok_or(AddError::Overflow)?;
-
-        let mut table_copy = self.table.clone();
-
+        let mut cols = Vec::with_capacity(self.depth);
         for (row, &seed) in self.seeds.iter().enumerate() {
             let hash = xxh3_64_with_seed(item, seed);
             let col = (hash as usize) % self.width;
-            let checked_counter =
-                Self::weighted_add(self.table[row][col], count, 1).ok_or(AddError::Overflow)?;
-            table_copy[row][col] = checked_counter
+            Self::weighted_add(self.table[row][col], count, 1).ok_or(AddError::Overflow)?;
+            cols.push(col);
         }
-
-        self.table = table_copy;
+        for (row, col) in cols.into_iter().enumerate() {
+            self.table[row][col] += count;
+        }
         self.total_count = total;
-
         Ok(())
     }
 

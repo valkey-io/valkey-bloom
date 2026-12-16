@@ -208,8 +208,8 @@ pub fn cms_increment_by(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult 
         Some(v) => {
             for (item, increment) in pairs {
                 match v.increment_by(item, increment) {
-                    Ok(v) => results.push(ValkeyValue::Integer(v as i64)),
-                    Err(a) => results.push(ValkeyValue::SimpleStringStatic(a.as_str())),
+                    Ok(count) => results.push(ValkeyValue::Integer(count as i64)),
+                    Err(a) => results.push(ValkeyValue::StaticError(a.as_str())),
                 };
             }
             replicate_and_notify_events(ctx, key, Operation::Increment);

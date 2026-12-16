@@ -54,4 +54,5 @@ impl core::fmt::Display for AddError {
 
 #[cfg(feature = "std")]
 impl std::error::Error for MergeError {}
+#[cfg(feature = "std")]
 impl std::error::Error for AddError {}
