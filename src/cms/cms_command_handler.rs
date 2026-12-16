@@ -215,12 +215,12 @@ pub fn cms_increment_by(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult 
             //Add the key to the command we send for replication
             successful_pairs.push(key);
 
-            for (i, (item, increment)) in pairs.iter().enumerate() {
+            for (index, (item, increment)) in pairs.iter().enumerate() {
                 match v.increment_by(item, *increment) {
                     Ok(count) => {
                         //Add the item increment pairs to the vector to send for replication
-                        successful_pairs.push(&args[2 + 2 * i]);
-                        successful_pairs.push(&args[3 + 2 * i]);
+                        successful_pairs.push(&args[2 + 2 * index]);
+                        successful_pairs.push(&args[3 + 2 * index]);
 
                         results.push(ValkeyValue::Integer(count as i64))
                     }
