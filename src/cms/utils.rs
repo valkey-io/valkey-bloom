@@ -109,7 +109,6 @@ impl CMSObject {
     pub fn increment_by(&mut self, item: &[u8], increment: u64) -> Result<u64, CMSError> {
         self.cms
             .increment_item(item, increment)
-            .map(|_| self.cms.estimate_item(item))
             .map_err(|_| CMSError::AddFailedOverflow)
     }
 
@@ -180,8 +179,8 @@ impl CMS {
         Ok(CMS { sketch: cms })
     }
 
-    pub fn increment_item(&mut self, item: &[u8], increment: u64) -> Result<(), AddError> {
-        self.sketch.add(item, increment)
+    pub fn increment_item(&mut self, item: &[u8], increment: u64) -> Result<u64, AddError> {
+        self.sketch.add_and_estimate(item, increment)
     }
 
     pub fn estimate_item(&self, item: &[u8]) -> u64 {

@@ -121,19 +121,36 @@ impl CountMinSketch {
 
     /// Add count to an item
     pub fn add(&mut self, item: &[u8], count: u64) -> Result<(), AddError> {
+        self.add_and_estimate(item, count).map(|_| ())
+    }
+
+    /// Add count to an item and return its new estimate, hashing the item once per row.
+    ///
+    /// Every counter is checked before any is written, so a failed add leaves the sketch unchanged.
+    pub fn add_and_estimate(&mut self, item: &[u8], count: u64) -> Result<u64, AddError> {
+        // shortcut: columns for up to 16 rows live on the stack; deeper sketches allocate.
+        const STACK_ROWS: usize = 16;
         let total = Self::weighted_add(self.total_count, count, 1).ok_or(AddError::Overflow)?;
-        let mut cols = Vec::with_capacity(self.depth);
-        for (row, &seed) in self.seeds.iter().enumerate() {
+        let mut stack_cols = [0usize; STACK_ROWS];
+        let mut heap_cols;
+        let cols: &mut [usize] = if self.depth <= STACK_ROWS {
+            &mut stack_cols[..self.depth]
+        } else {
+            heap_cols = vec![0usize; self.depth];
+            &mut heap_cols
+        };
+        for ((col, &seed), row) in cols.iter_mut().zip(&self.seeds).zip(&self.table) {
             let hash = xxh3_64_with_seed(item, seed);
-            let col = (hash as usize) % self.width;
-            Self::weighted_add(self.table[row][col], count, 1).ok_or(AddError::Overflow)?;
-            cols.push(col);
+            *col = (hash as usize) % self.width;
+            Self::weighted_add(row[*col], count, 1).ok_or(AddError::Overflow)?;
         }
-        for (row, col) in cols.into_iter().enumerate() {
-            self.table[row][col] += count;
+        let mut min_count = u64::MAX;
+        for (&col, row) in cols.iter().zip(self.table.iter_mut()) {
+            row[col] += count;
+            min_count = min_count.min(row[col]);
         }
         self.total_count = total;
-        Ok(())
+        Ok(min_count)
     }
 
     /// Estimate the frequency of an item
