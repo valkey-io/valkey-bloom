@@ -212,11 +212,13 @@ impl CountMinSketch {
         Ok(())
     }
 
-    /// Approximate heap + inline memory footprint of the sketch in bytes
+    /// Heap + inline memory footprint of the sketch in bytes: the struct, the row headers,
+    /// every row's counters and the seeds, by allocated capacity.
     pub fn size_bytes(&self) -> usize {
         core::mem::size_of::<Self>()
-            + self.depth * self.width * core::mem::size_of::<u64>()
-            + self.seeds.len() * core::mem::size_of::<u64>()
+            + self.table.capacity() * core::mem::size_of::<Vec<u64>>()
+            + self.table.iter().map(Vec::capacity).sum::<usize>() * core::mem::size_of::<u64>()
+            + self.seeds.capacity() * core::mem::size_of::<u64>()
     }
 
     /// The counters as little-endian bytes, row by row.
@@ -417,5 +419,28 @@ mod tests {
         assert!(CountMinSketch::from_parts(101, 4, 0, &seeds, &table).is_none());
         assert!(CountMinSketch::from_parts(0, 4, 0, &[], &[]).is_none());
         assert!(CountMinSketch::from_parts(usize::MAX, 4, 0, &seeds, &table).is_none());
+    }
+
+    #[test]
+    fn test_size_bytes_counts_every_allocation() {
+        let mut cms = CountMinSketch::with_dimensions(2000, 5);
+        let expected = core::mem::size_of::<CountMinSketch>()
+            + 5 * core::mem::size_of::<Vec<u64>>()
+            + 2000 * 5 * 8
+            + 5 * 8;
+        assert_eq!(cms.size_bytes(), expected);
+        // Adding items does not change the size.
+        let _ = cms.add(b"apple", 5);
+        assert_eq!(cms.size_bytes(), expected);
+        // A restored sketch reports the same size.
+        let restored = CountMinSketch::from_parts(
+            2000,
+            5,
+            cms.total_count(),
+            &cms.seed_bytes(),
+            &cms.table_bytes(),
+        )
+        .unwrap();
+        assert_eq!(restored.size_bytes(), expected);
     }
 }
