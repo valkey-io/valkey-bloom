@@ -53,6 +53,7 @@ impl CMSError {
     }
 }
 
+#[derive(Clone)]
 pub struct CMSObject {
     pub width: u64,
     pub depth: u64,
@@ -105,11 +106,9 @@ impl CMSObject {
     }
 
     /// Increases the count for the item given by the amount of the increment.
-    /// Note that this currently has to call estimate to get the count back for that item.
     pub fn increment_by(&mut self, item: &[u8], increment: u64) -> Result<u64, CMSError> {
         self.cms
             .increment_item(item, increment)
-            .map(|_| self.cms.estimate_item(item))
             .map_err(|_| CMSError::AddFailedOverflow)
     }
 
@@ -160,9 +159,17 @@ impl CMSObject {
     pub fn cms(&self) -> &CountMinSketch {
         &self.cms.sketch
     }
+
+    /// Bytes held by this object: the struct itself plus the sketch's allocations.
+    /// Used by the MEMORY USAGE callback.
+    pub fn memory_usage(&self) -> usize {
+        std::mem::size_of::<CMSObject>() - std::mem::size_of::<CountMinSketch>()
+            + self.cms.sketch.size_bytes()
+    }
 }
 
 #[allow(clippy::upper_case_acronyms)]
+#[derive(Clone)]
 struct CMS {
     sketch: CountMinSketch,
 }
@@ -180,8 +187,8 @@ impl CMS {
         Ok(CMS { sketch: cms })
     }
 
-    pub fn increment_item(&mut self, item: &[u8], increment: u64) -> Result<(), AddError> {
-        self.sketch.add(item, increment)
+    pub fn increment_item(&mut self, item: &[u8], increment: u64) -> Result<u64, AddError> {
+        self.sketch.add_and_estimate(item, increment)
     }
 
     pub fn estimate_item(&self, item: &[u8]) -> u64 {

@@ -18,7 +18,7 @@ pub static CMS_TYPE: ValkeyType = ValkeyType::new(
         aof_rewrite: None,
         digest: Some(cms_callback::cms_digest),
 
-        mem_usage: None,
+        mem_usage: Some(cms_callback::cms_mem_usage),
         free: Some(cms_free),
 
         aux_load: None,
@@ -29,7 +29,7 @@ pub static CMS_TYPE: ValkeyType = ValkeyType::new(
 
         free_effort: None,
         unlink: None,
-        copy: None,
+        copy: Some(cms_callback::cms_copy),
         defrag: None,
 
         mem_usage2: None,

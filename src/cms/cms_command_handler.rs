@@ -12,8 +12,14 @@ enum Replications {
 }
 
 enum Operation<'a> {
-    Initialization { replications: Replications },
-    Increment { increments: Vec<&'a ValkeyString> },
+    Initialization {
+        replications: Replications,
+    },
+    Increment {
+        /// `None`: every pair succeeded, replicate the command verbatim.
+        /// `Some`: [key, item, incr, item, incr, ...] for the successful pairs only.
+        filtered_args: Option<Vec<&'a ValkeyString>>,
+    },
     Merge,
 }
 
@@ -50,9 +56,11 @@ fn replicate_and_notify_events(ctx: &Context, key_name: &ValkeyString, operation
                 ctx.notify_keyspace_event(NotifyEvent::GENERIC, utils::INITBYPROB_EVENT, key_name);
             }
         },
-        Operation::Increment { increments } => {
-            // `increments` is [key, item, incr, item, incr, ...] for the successful pairs only.
-            ctx.replicate("CMS.INCRBY", increments.as_slice());
+        Operation::Increment { filtered_args } => {
+            match filtered_args {
+                None => ctx.replicate_verbatim(),
+                Some(args) => ctx.replicate("CMS.INCRBY", args.as_slice()),
+            }
             ctx.notify_keyspace_event(NotifyEvent::GENERIC, utils::INCR_EVENT, key_name);
         }
         Operation::Merge => {
@@ -207,35 +215,32 @@ pub fn cms_increment_by(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult 
     match value {
         None => Err(ValkeyError::nonexistent_key()),
         Some(v) => {
-            //Keep track of successful item, increment pairs for sending to replication.
-            // We don't want to send errors, like what is valid in the output array.
-
-            let mut successful_pairs: Vec<&ValkeyString> = Vec::with_capacity(pairs_count + 1);
-
-            //Add the key to the command we send for replication
-            successful_pairs.push(key);
-
-            for (index, (item, increment)) in pairs.iter().enumerate() {
+            let mut failures = 0;
+            for (item, increment) in pairs.iter() {
                 match v.increment_by(item, *increment) {
-                    Ok(count) => {
-                        //Add the item increment pairs to the vector to send for replication
-                        successful_pairs.push(&args[2 + 2 * index]);
-                        successful_pairs.push(&args[3 + 2 * index]);
-
-                        results.push(ValkeyValue::Integer(count as i64))
+                    Ok(count) => results.push(ValkeyValue::Integer(count as i64)),
+                    Err(a) => {
+                        failures += 1;
+                        results.push(ValkeyValue::StaticError(a.as_str()))
                     }
-                    Err(a) => results.push(ValkeyValue::StaticError(a.as_str())),
                 };
             }
             //Only replicate and notify if at least one increment succeeded (produced an Integer result).
-            if successful_pairs.len() > 1 {
-                replicate_and_notify_events(
-                    ctx,
-                    key,
-                    Operation::Increment {
-                        increments: successful_pairs,
-                    },
-                );
+            if failures < pairs_count {
+                let filtered_args = if failures == 0 {
+                    // Every pair succeeded: replicate the command exactly as the client sent it.
+                    None
+                } else {
+                    // Replicate only the pairs that succeeded, so errors are not replayed.
+                    let mut kept = vec![key];
+                    for (pair, result) in args[2..].chunks_exact(2).zip(&results) {
+                        if matches!(result, ValkeyValue::Integer(_)) {
+                            kept.extend(pair); // item, increment
+                        }
+                    }
+                    Some(kept)
+                };
+                replicate_and_notify_events(ctx, key, Operation::Increment { filtered_args });
             }
 
             Ok(ValkeyValue::Array(results))

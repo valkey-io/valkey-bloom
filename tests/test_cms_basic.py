@@ -108,6 +108,44 @@ class TestCMSBasic(ValkeyBloomTestCaseBase):
         assert client.execute_command('CMS.INFO s2 COUNT') == 2
         assert client.execute_command('CMS.QUERY s2 a') == [0]
 
+    def test_memory_usage(self):
+        client = self.server.get_new_client()
+        # MEMORY USAGE counts the 8-byte counter table, not only the key.
+        for width, depth in ((10, 5), (2000, 5), (100000, 5)):
+            key = f'm{width}'
+            assert client.execute_command(f'CMS.INITBYDIM {key} {width} {depth}') == b'OK'
+            usage = client.execute_command(f'MEMORY USAGE {key}')
+            table = width * depth * 8
+            assert table < usage < table + 512, (width, depth, usage)
+        # The size does not change as items are added.
+        before = client.execute_command('MEMORY USAGE m2000')
+        client.execute_command('CMS.INCRBY m2000 a 1 b 2 c 3')
+        assert client.execute_command('MEMORY USAGE m2000') == before
+
+    def test_copy(self):
+        client = self.server.get_new_client()
+        big = 1 << 40
+        assert client.execute_command('CMS.INITBYDIM src 100 5') == b'OK'
+        assert client.execute_command(f'CMS.INCRBY src a 1 b {big}') == [1, big]
+        assert client.execute_command('COPY src dst') == 1
+        assert client.execute_command('CMS.QUERY dst a b') == client.execute_command('CMS.QUERY src a b')
+        assert client.execute_command('CMS.INFO dst') == client.execute_command('CMS.INFO src')
+        assert client.execute_command('DEBUG DIGEST-VALUE dst') == client.execute_command('DEBUG DIGEST-VALUE src')
+        assert client.execute_command('MEMORY USAGE dst') == client.execute_command('MEMORY USAGE src')
+        # The copy is independent of the source, both ways.
+        assert client.execute_command('CMS.INCRBY dst a 5') == [6]
+        assert client.execute_command('CMS.QUERY src a') == [1]
+        assert client.execute_command('CMS.INCRBY src b 1') == [big + 1]
+        assert client.execute_command('CMS.QUERY dst b') == [big]
+        # Deleting the source leaves the copy intact.
+        assert client.execute_command('DEL src') == 1
+        assert client.execute_command('CMS.QUERY dst a b') == [6, big]
+        # COPY onto an existing key needs REPLACE.
+        assert client.execute_command('CMS.INITBYDIM other 10 2') == b'OK'
+        assert client.execute_command('COPY dst other') == 0
+        assert client.execute_command('COPY dst other REPLACE') == 1
+        assert client.execute_command('CMS.INFO other') == client.execute_command('CMS.INFO dst')
+
     def test_module_data_type(self):
         # Validate the name of the Module data type.
         client = self.server.get_new_client()

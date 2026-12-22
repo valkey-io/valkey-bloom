@@ -121,19 +121,36 @@ impl CountMinSketch {
 
     /// Add count to an item
     pub fn add(&mut self, item: &[u8], count: u64) -> Result<(), AddError> {
+        self.add_and_estimate(item, count).map(|_| ())
+    }
+
+    /// Add count to an item and return its new estimate, hashing the item once per row.
+    ///
+    /// Every counter is checked before any is written, so a failed add leaves the sketch unchanged.
+    pub fn add_and_estimate(&mut self, item: &[u8], count: u64) -> Result<u64, AddError> {
+        // shortcut: columns for up to 16 rows live on the stack; deeper sketches allocate.
+        const STACK_ROWS: usize = 16;
         let total = Self::weighted_add(self.total_count, count, 1).ok_or(AddError::Overflow)?;
-        let mut cols = Vec::with_capacity(self.depth);
-        for (row, &seed) in self.seeds.iter().enumerate() {
+        let mut stack_cols = [0usize; STACK_ROWS];
+        let mut heap_cols;
+        let cols: &mut [usize] = if self.depth <= STACK_ROWS {
+            &mut stack_cols[..self.depth]
+        } else {
+            heap_cols = vec![0usize; self.depth];
+            &mut heap_cols
+        };
+        for ((col, &seed), row) in cols.iter_mut().zip(&self.seeds).zip(&self.table) {
             let hash = xxh3_64_with_seed(item, seed);
-            let col = (hash as usize) % self.width;
-            Self::weighted_add(self.table[row][col], count, 1).ok_or(AddError::Overflow)?;
-            cols.push(col);
+            *col = (hash as usize) % self.width;
+            Self::weighted_add(row[*col], count, 1).ok_or(AddError::Overflow)?;
         }
-        for (row, col) in cols.into_iter().enumerate() {
-            self.table[row][col] += count;
+        let mut min_count = u64::MAX;
+        for (&col, row) in cols.iter().zip(self.table.iter_mut()) {
+            row[col] += count;
+            min_count = min_count.min(row[col]);
         }
         self.total_count = total;
-        Ok(())
+        Ok(min_count)
     }
 
     /// Estimate the frequency of an item
@@ -195,11 +212,13 @@ impl CountMinSketch {
         Ok(())
     }
 
-    /// Approximate heap + inline memory footprint of the sketch in bytes
+    /// Heap + inline memory footprint of the sketch in bytes: the struct, the row headers,
+    /// every row's counters and the seeds, by allocated capacity.
     pub fn size_bytes(&self) -> usize {
         core::mem::size_of::<Self>()
-            + self.depth * self.width * core::mem::size_of::<u64>()
-            + self.seeds.len() * core::mem::size_of::<u64>()
+            + self.table.capacity() * core::mem::size_of::<Vec<u64>>()
+            + self.table.iter().map(Vec::capacity).sum::<usize>() * core::mem::size_of::<u64>()
+            + self.seeds.capacity() * core::mem::size_of::<u64>()
     }
 
     /// The counters as little-endian bytes, row by row.
@@ -400,5 +419,28 @@ mod tests {
         assert!(CountMinSketch::from_parts(101, 4, 0, &seeds, &table).is_none());
         assert!(CountMinSketch::from_parts(0, 4, 0, &[], &[]).is_none());
         assert!(CountMinSketch::from_parts(usize::MAX, 4, 0, &seeds, &table).is_none());
+    }
+
+    #[test]
+    fn test_size_bytes_counts_every_allocation() {
+        let mut cms = CountMinSketch::with_dimensions(2000, 5);
+        let expected = core::mem::size_of::<CountMinSketch>()
+            + 5 * core::mem::size_of::<Vec<u64>>()
+            + 2000 * 5 * 8
+            + 5 * 8;
+        assert_eq!(cms.size_bytes(), expected);
+        // Adding items does not change the size.
+        let _ = cms.add(b"apple", 5);
+        assert_eq!(cms.size_bytes(), expected);
+        // A restored sketch reports the same size.
+        let restored = CountMinSketch::from_parts(
+            2000,
+            5,
+            cms.total_count(),
+            &cms.seed_bytes(),
+            &cms.table_bytes(),
+        )
+        .unwrap();
+        assert_eq!(restored.size_bytes(), expected);
     }
 }

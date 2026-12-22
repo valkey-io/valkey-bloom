@@ -24,6 +24,23 @@ pub unsafe extern "C" fn cms_rdb_save(rdb: *mut raw::RedisModuleIO, value: *mut 
 }
 
 /// # Safety
+/// Memory used by a CMS object, for MEMORY USAGE.
+pub unsafe extern "C" fn cms_mem_usage(value: *const c_void) -> usize {
+    (*value.cast::<CMSObject>()).memory_usage()
+}
+
+/// # Safety
+/// Raw handler for the COPY command. The copy owns its own table.
+pub unsafe extern "C" fn cms_copy(
+    _from_key: *mut raw::RedisModuleString,
+    _to_key: *mut raw::RedisModuleString,
+    value: *const c_void,
+) -> *mut c_void {
+    let copy = (*value.cast::<CMSObject>()).clone();
+    Box::into_raw(Box::new(copy)).cast::<libc::c_void>()
+}
+
+/// # Safety
 pub unsafe extern "C" fn cms_rdb_load(rdb: *mut raw::RedisModuleIO, encver: c_int) -> *mut c_void {
     if let Some(item) = <CMSObject as ValkeyDataType>::load_from_rdb(rdb, encver) {
         let bb = Box::new(item);
