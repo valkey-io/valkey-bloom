@@ -149,8 +149,20 @@ impl ValkeyDataType for BloomObject {
             let Ok(bitmap) = raw::load_string_buffer(rdb) else {
                 return None;
             };
-            let filter =
-                BloomFilter::from_existing(bitmap.as_ref(), num_items as i64, capacity as i64);
+            // Reject malformed bitmaps instead of panicking across rdb_load.
+            let filter = match BloomFilter::from_existing(
+                bitmap.as_ref(),
+                num_items as i64,
+                capacity as i64,
+            ) {
+                Some(f) => f,
+                None => {
+                    logging::log_warning(
+                        "Failed to restore bloom object: invalid bitmap header in bloom filter",
+                    );
+                    return None;
+                }
+            };
             if !is_seed_random && filter.seed() != configs::FIXED_SEED {
                 logging::log_warning("Failed to restore bloom object: Object in fixed seed mode, but seed does not match FIXED_SEED.");
                 return None;

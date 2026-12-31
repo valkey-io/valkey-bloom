@@ -1,4 +1,6 @@
+import struct
 import time
+from valkey import ResponseError
 from valkey_bloom_test_case import ValkeyBloomTestCaseBase
 from valkeytestframework.conftest import resource_port_tracker
 from valkeytestframework.util.waiters import *
@@ -133,3 +135,41 @@ class TestBloomMetrics(ValkeyBloomTestCaseBase):
         for i in range(1, len(original_info_obj), 2):
             assert original_info_obj[i] == restored_info_obj[i]
         self.verify_bloom_metrics(new_client.execute_command("INFO bf"), original_info_obj[3] + DEFAULT_BLOOM_FILTER_SIZE, 2, 3, 7501, 21000 + DEFAULT_BLOOM_FILTER_CAPACITY)
+
+    def test_bf_load_rejection_metrics(self):
+        def bf_filter(capacity=100, num_items=5, len_bytes=16):
+            # bincode(BloomFilter { bitmap, num_items, capacity })
+            bitmap = struct.pack('<BQI', 1, len_bytes, 3) + bytes(32) + bytes(len_bytes)
+            return struct.pack('<Q', len(bitmap)) + bitmap + struct.pack('<qq', num_items, capacity)
+
+        def bf_load_payload(filters=None, fp_rate=0.01, num_filters=None):
+            # BLOOM_OBJECT_VERSION + bincode(expansion, fp_rate, tightening_ratio, is_seed_random, filters)
+            filters = filters if filters is not None else [bf_filter()]
+            num_filters = num_filters if num_filters is not None else len(filters)
+            return b'\x01' + struct.pack('<Idd?Q', 2, fp_rate, 0.5, True, num_filters) + b''.join(filters)
+
+        # A well-formed payload loads and updates the metrics.
+        assert self.client.execute_command('BF.LOAD', 'valid', bf_load_payload()) == b'OK'
+        self.client.execute_command('BF.EXISTS valid item')
+        metrics = self.parse_valkey_info("bf")
+        assert metrics['bf_bloom_num_objects'] == '1'
+        assert metrics['bf_bloom_num_filters_across_objects'] == '1'
+
+        # Rejected payloads must leave the metrics unchanged, whether they fail
+        # validation or fail partway through deserializing the filters.
+        invalid_payloads = [
+            (bf_load_payload([bf_filter(len_bytes=0)]), "bloom object decoding failed"),
+            (bf_load_payload([bf_filter(capacity=0, num_items=0)]), "bad capacity"),
+            (bf_load_payload([bf_filter(capacity=10, num_items=11)]), "bloom object decoding failed"),
+            (bf_load_payload(fp_rate=1.5), "(0 < error rate range < 1)"),
+            (bf_load_payload([bf_filter(), bf_filter()[:20]]), "bloom object decoding failed"),
+            (bf_load_payload([bf_filter()], num_filters=2), "bloom object decoding failed"),
+        ]
+        for payload, error in invalid_payloads:
+            try:
+                self.client.execute_command('BF.LOAD', 'invalid', payload)
+                assert False, "Expect BF.LOAD to fail when invalid payload is provided"
+            except ResponseError as e:
+                assert str(e) == error
+            assert self.client.execute_command('EXISTS invalid') == 0
+            assert self.parse_valkey_info("bf") == metrics
