@@ -481,16 +481,24 @@ impl BloomObject {
                     &decoded_bytes[1..],
                 ) {
                     Ok(values) => {
+                        // Per-filter metrics were added as each filter was
+                        // deserialized (see `BloomFilterData`).
                         // Validate num_filters to prevent crashes from corrupt data
                         if values.4.is_empty() {
                             return Err(BloomError::DecodeBloomFilterFailed);
                         }
-                        // Validate capacity and num_items to prevent crashes
+                        // Validate capacity, num_items and bitmap size to
+                        // prevent crashes. A zero-bit bitmap would later panic
+                        // in `check`/`set` via `hash % 0`.
+                        #[allow(clippy::len_zero)]
                         for filter in &values.4 {
                             if filter.capacity <= 0 {
                                 return Err(BloomError::BadCapacity);
                             }
                             if filter.num_items > filter.capacity {
+                                return Err(BloomError::DecodeBloomFilterFailed);
+                            }
+                            if filter.bloom.len() == 0 {
                                 return Err(BloomError::DecodeBloomFilterFailed);
                             }
                         }
@@ -511,14 +519,6 @@ impl BloomObject {
                             >= configs::BLOOM_NUM_FILTERS_PER_OBJECT_LIMIT_MAX as usize
                         {
                             return Err(BloomError::MaxNumScalingFilters);
-                        }
-                        // Add individual bloom filter metrics.
-                        for filter in &values.4 {
-                            metrics::BLOOM_NUM_ITEMS_ACROSS_OBJECTS.fetch_add(
-                                filter.num_items as u64,
-                                std::sync::atomic::Ordering::Relaxed,
-                            );
-                            filter.bloom_filter_incr_metrics_on_new_create();
                         }
                         values
                     }
@@ -632,14 +632,36 @@ impl BloomObject {
 /// Based on this, we expect the number of items on the `BloomFilter` to be
 /// well within the u32::MAX limit.
 #[derive(Serialize, Deserialize)]
+#[serde(from = "BloomFilterData")]
 pub struct BloomFilter {
-    #[serde(
-        serialize_with = "serialize",
-        deserialize_with = "deserialize_boxed_bloom"
-    )]
+    #[serde(serialize_with = "serialize")]
     bloom: Box<bloomfilter::Bloom<[u8]>>,
     num_items: i64,
     capacity: i64,
+}
+
+/// Deserialized form of `BloomFilter`. Converting it adds the filter's
+/// metrics, so a filter dropped by a failed decode stays balanced.
+#[derive(Deserialize)]
+struct BloomFilterData {
+    #[serde(deserialize_with = "deserialize_boxed_bloom")]
+    bloom: Box<bloomfilter::Bloom<[u8]>>,
+    num_items: i64,
+    capacity: i64,
+}
+
+impl From<BloomFilterData> for BloomFilter {
+    fn from(data: BloomFilterData) -> Self {
+        let fltr = BloomFilter {
+            bloom: data.bloom,
+            num_items: data.num_items,
+            capacity: data.capacity,
+        };
+        fltr.bloom_filter_incr_metrics_on_new_create();
+        metrics::BLOOM_NUM_ITEMS_ACROSS_OBJECTS
+            .fetch_add(fltr.num_items as u64, std::sync::atomic::Ordering::Relaxed);
+        fltr
+    }
 }
 
 pub fn deserialize_boxed_bloom<'de, D>(deserializer: D) -> Result<Box<Bloom<[u8]>>, D::Error>
@@ -680,9 +702,18 @@ impl BloomFilter {
     }
 
     /// Create a new BloomFilter from dumped information (RDB load).
-    pub fn from_existing(bitmap: &[u8], num_items: i64, capacity: i64) -> BloomFilter {
-        let bloom = bloomfilter::Bloom::from_slice(bitmap)
-            .expect("We expect bloomfilter::Bloom<[u8]> creation to succeed");
+    //
+    // Return `None` on a malformed bitmap instead of panicking: the caller
+    // runs across an `extern "C"` rdb_load boundary. A zero-bit bitmap is
+    // also rejected because `hash % bitmap_bits` would later panic in
+    // `check`/`set`; legitimate filters always have `len() > 0`.
+    pub fn from_existing(bitmap: &[u8], num_items: i64, capacity: i64) -> Option<BloomFilter> {
+        // `Bloom::is_empty` means "no bits set", not "zero capacity".
+        #[allow(clippy::len_zero)]
+        let bloom = match bloomfilter::Bloom::from_slice(bitmap) {
+            Ok(b) if b.len() > 0 => b,
+            _ => return None,
+        };
 
         let fltr = BloomFilter {
             bloom: Box::new(bloom),
@@ -692,12 +723,15 @@ impl BloomFilter {
         fltr.bloom_filter_incr_metrics_on_new_create();
         metrics::BLOOM_NUM_ITEMS_ACROSS_OBJECTS
             .fetch_add(num_items as u64, std::sync::atomic::Ordering::Relaxed);
-        fltr
+        Some(fltr)
     }
 
     /// Create a new BloomFilter from an existing BloomFilter object (COPY command).
     pub fn create_copy_from(bf: &BloomFilter) -> BloomFilter {
+        // Input is always a valid serialized BloomFilter, so `from_existing`
+        // cannot return `None` here.
         BloomFilter::from_existing(&bf.bloom.to_bytes(), bf.num_items, bf.capacity)
+            .expect("COPY input is always a valid serialized BloomFilter")
     }
 
     fn bloom_filter_incr_metrics_on_new_create(&self) {
@@ -1340,6 +1374,41 @@ mod tests {
         );
     }
 
+    // A BloomFilter whose inner bitmap is 45 header bytes with len_bytes == 0
+    // is accepted by `bloomfilter::Bloom::from_slice` but would later panic
+    // on `BF.EXISTS` / `BF.ADD` via `hash % bitmap_bits`. `decode_object`
+    // (reachable via `BF.LOAD`) must reject it before storing the object.
+    #[test]
+    fn test_bf_decode_rejects_zero_bit_bitmap() {
+        // Craft a 45-byte Bloom header with version=1, k_num=1, len_bytes=0.
+        let mut hdr = vec![0u8; 45];
+        hdr[0] = 1;
+        hdr[1..9].copy_from_slice(&0u64.to_le_bytes());
+        hdr[9..13].copy_from_slice(&1u32.to_le_bytes());
+        let zero_bloom = bloomfilter::Bloom::<[u8]>::from_slice(&hdr)
+            .expect("zero-bit bitmap must be accepted by the crate");
+
+        // Wrap it in a BloomFilter and a one-filter BloomObject, encode via
+        // the normal path, then feed the bytes back to decode_object.
+        let bad_filter = BloomFilter {
+            bloom: Box::new(zero_bloom),
+            num_items: 0,
+            capacity: 1,
+        };
+        let obj = BloomObject {
+            expansion: 0,
+            fp_rate: 0.5,
+            tightening_ratio: 0.5,
+            is_seed_random: true,
+            filters: vec![Box::new(bad_filter)],
+        };
+        let bytes = obj.encode_object().expect("encode must succeed");
+        assert_eq!(
+            BloomObject::decode_object(&bytes, true).err(),
+            Some(BloomError::DecodeBloomFilterFailed)
+        );
+    }
+
     #[test]
     fn test_vec_capacity_matches_size_calculations() {
         // This unit test is designed to make sure out calculations with capacity will always match the correct vec capacity
@@ -1393,5 +1462,45 @@ mod tests {
         assert!(!valid_server_version(v4));
         assert!(!valid_server_version(v5));
         assert!(valid_server_version(v6));
+    }
+
+    // Regression test: `from_existing` previously `.expect()`ed on a malformed
+    // bitmap and panicked across the `extern "C"` rdb_load boundary.
+    #[test]
+    fn test_from_existing_rejects_malformed_bitmaps() {
+        // Build a valid serialized bitmap, then corrupt one field at a time.
+        let bf = BloomFilter::with_fixed_seed(0.01_f64, 1000_i64, &configs::FIXED_SEED);
+        let valid = bf.bloom.to_bytes();
+        assert!(
+            valid.len() >= 45,
+            "serialized bitmap must contain the 45-byte header"
+        );
+
+        // Too short for the fixed header.
+        assert!(BloomFilter::from_existing(&valid[..44], 0, 1000).is_none());
+
+        // Version byte != 1.
+        let mut bad_version = valid.clone();
+        bad_version[0] = 2;
+        assert!(BloomFilter::from_existing(&bad_version, 0, 1000).is_none());
+
+        // k_num == 0 (stored little-endian at offset 9).
+        let mut bad_k_num = valid.clone();
+        bad_k_num[9..13].copy_from_slice(&0u32.to_le_bytes());
+        assert!(BloomFilter::from_existing(&bad_k_num, 0, 1000).is_none());
+
+        // Declared len_bytes (u64 LE at offset 1) does not match the bitmap
+        // length that actually follows the header.
+        let mut bad_len = valid.clone();
+        bad_len[1..9].copy_from_slice(&((valid.len() as u64).wrapping_add(1)).to_le_bytes());
+        assert!(BloomFilter::from_existing(&bad_len, 0, 1000).is_none());
+
+        // A 45-byte header-only payload with len_bytes == 0 (and k_num >= 1,
+        // version == 1) is accepted by `bloomfilter::Bloom::from_slice`, but
+        // produces a filter with bitmap_bits == 0 that panics on the first
+        // `BF.EXISTS` / `BF.ADD`. Reject it at load time.
+        let mut zero_bits = valid[..45].to_vec();
+        zero_bits[1..9].copy_from_slice(&0u64.to_le_bytes());
+        assert!(BloomFilter::from_existing(&zero_bits, 0, 1000).is_none());
     }
 }
