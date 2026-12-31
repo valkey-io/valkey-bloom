@@ -159,4 +159,20 @@ class TestCMSReplication(ValkeyBloomReplicationTestCaseBase, ReplicationTestCase
 
             self.reset_state()
 
-
+    def test_memory_limit_skipped_on_replica(self):
+        # Same as bloom: commands from the primary (and AOF replay) must obey and skip
+        # the cms-memory-usage-limit check, so a replica with a smaller limit does not diverge.
+        use_external = os.environ.get("VALKEY_EXTERNAL_SERVER", "false").lower() == "true"
+        if use_external:
+            self.wait_for_primary_link_up_all_replicas()
+        else:
+            self.setup_replication(num_replicas=1)
+        replica = self.replicas[0].client
+        assert replica.execute_command('CONFIG SET bf.cms-memory-usage-limit 1024') == b'OK'
+        assert self.client.execute_command('CMS.INITBYDIM dim 100 5') == b'OK'
+        assert self.client.execute_command('CMS.INITBYPROB prob 0.01 0.01') == b'OK'
+        assert self.client.execute_command('CMS.INCRBY dim a 2') == [2]
+        self.waitForReplicaToSyncUp(self.replicas[0])
+        for key in ('dim', 'prob'):
+            assert replica.execute_command(f'DEBUG DIGEST-VALUE {key}') == self.client.execute_command(f'DEBUG DIGEST-VALUE {key}')
+        assert replica.execute_command('CONFIG SET bf.cms-memory-usage-limit 134217728') == b'OK'

@@ -80,6 +80,21 @@ class TestCMSSaveRestore(ValkeyBloomTestCaseBase):
 
         assert curr_item_count_1 == count
 
+    def test_restore_failed_large_cms(self):
+        # Same as bloom: a sketch above cms-memory-usage-limit (default 128MB) is not loaded from RDB,
+        # and the server does not start.
+        client = self.server.get_new_client()
+        assert client.execute_command('CONFIG SET bf.cms-memory-usage-limit 209715200') == b'OK'
+        assert client.execute_command('CMS.INITBYDIM testSave 3000000 6') == b'OK'
+        assert client.execute_command('MEMORY USAGE testSave') > 128 * 1024 * 1024
+        client.execute_command('BGSAVE')
+        self.server.wait_for_save_done()
+        self.server.restart(remove_rdb=False, remove_nodes_conf=False, connect_client=False)
+        logfile = os.path.join(self.testdir, self.server.args["logfile"])
+        self.wait_for_logfile(logfile, "Failed to restore cms object: Object larger than the allowed memory limit")
+        self.wait_for_logfile(logfile, "Internal error in RDB")
+        assert not self.server.is_alive()
+
     def test_rdb_restore_non_bloom_compatibility(self):
         # Create a rdb on bloom-module enabled server
         client = self.server.get_new_client()
