@@ -27,7 +27,7 @@ pub static CMS_TYPE: ValkeyType = ValkeyType::new(
         aux_save2: None,
         aux_save_triggers: raw::Aux::Before as i32,
 
-        free_effort: None,
+        free_effort: Some(cms_callback::cms_free_effort),
         unlink: None,
         copy: Some(cms_callback::cms_copy),
         defrag: None,
@@ -57,6 +57,13 @@ impl ValkeyDataType for CMSObject {
         let Ok(depth) = raw::load_unsigned(rdb) else {
             return None;
         };
+        // Check the size before reading the table.
+        if !CMSObject::validate_size_before_create(width, depth) {
+            logging::log_warning(
+                "Failed to restore cms object: Object larger than the allowed memory limit.",
+            );
+            return None;
+        }
         let Ok(total_count) = raw::load_unsigned(rdb) else {
             return None;
         };

@@ -5,6 +5,7 @@ use valkey_module::{
 
 use crate::cms::data_type::CMS_TYPE;
 use crate::cms::utils::{self, CMSObject};
+use crate::wrapper::must_obey_client;
 
 enum Replications {
     ReplicateArgsDim { width: u64, depth: u64 },
@@ -98,7 +99,8 @@ pub fn cms_initialize_by_dimensions(ctx: &Context, args: Vec<ValkeyString>) -> V
     match cms {
         Some(_) => Err(ValkeyError::Str(utils::ITEM_EXISTS)),
         None => {
-            let cms = match utils::CMSObject::new_by_dimension(width, depth) {
+            let validate_size_limit = !must_obey_client(ctx);
+            let cms = match utils::CMSObject::new_by_dimension(width, depth, validate_size_limit) {
                 Ok(v) => v,
                 Err(err) => return Err(ValkeyError::Str(err.as_str())),
             };
@@ -153,7 +155,12 @@ pub fn cms_initialize_by_probability(ctx: &Context, args: Vec<ValkeyString>) -> 
     match cms {
         Some(_) => Err(ValkeyError::Str(utils::ITEM_EXISTS)),
         None => {
-            let cms = match utils::CMSObject::new_by_probability(error_rate, fp_rate) {
+            let validate_size_limit = !must_obey_client(ctx);
+            let cms = match utils::CMSObject::new_by_probability(
+                error_rate,
+                fp_rate,
+                validate_size_limit,
+            ) {
                 Ok(v) => v,
                 Err(err) => return Err(ValkeyError::Str(err.as_str())),
             };

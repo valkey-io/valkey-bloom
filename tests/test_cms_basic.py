@@ -122,6 +122,29 @@ class TestCMSBasic(ValkeyBloomTestCaseBase):
         client.execute_command('CMS.INCRBY m2000 a 1 b 2 c 3')
         assert client.execute_command('MEMORY USAGE m2000') == before
 
+    def test_memory_limit(self):
+        client = self.server.get_new_client()
+        limit_err = 'operation exceeds cms object memory limit'
+        assert client.execute_command('CONFIG GET bf.cms-memory-usage-limit') == [b'bf.cms-memory-usage-limit', b'134217728']
+        # Default 128MB limit: ~144MB by dimension and ~1GB by probability are rejected and create no key.
+        for cmd in ('CMS.INITBYDIM big 3000000 6', 'CMS.INITBYPROB big 0.0000001 0.01'):
+            with pytest.raises(ResponseError) as e:
+                client.execute_command(cmd)
+            assert str(e.value) == limit_err, cmd
+            assert client.execute_command('EXISTS big') == 0
+        # Lowering the limit takes effect at once.
+        assert client.execute_command('CONFIG SET bf.cms-memory-usage-limit 1000') == b'OK'
+        assert client.execute_command('CMS.INITBYDIM small 10 5') == b'OK'
+        with pytest.raises(ResponseError) as e:
+            client.execute_command('CMS.INITBYDIM mid 100 5')
+        assert str(e.value) == limit_err
+        with pytest.raises(ResponseError) as e:
+            client.execute_command('CMS.INITBYPROB mid 0.01 0.01')
+        assert str(e.value) == limit_err
+        assert client.execute_command('EXISTS mid') == 0
+        # Existing sketches above the new limit keep working.
+        assert client.execute_command('CMS.INCRBY small a 1') == [1]
+
     def test_copy(self):
         client = self.server.get_new_client()
         big = 1 << 40

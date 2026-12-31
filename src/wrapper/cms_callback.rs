@@ -41,6 +41,15 @@ pub unsafe extern "C" fn cms_copy(
 }
 
 /// # Safety
+/// Raw handler for the CMS object's free_effort callback.
+pub unsafe extern "C" fn cms_free_effort(
+    _from_key: *mut raw::RedisModuleString,
+    value: *const c_void,
+) -> usize {
+    (*value.cast::<CMSObject>()).free_effort()
+}
+
+/// # Safety
 pub unsafe extern "C" fn cms_rdb_load(rdb: *mut raw::RedisModuleIO, encver: c_int) -> *mut c_void {
     if let Some(item) = <CMSObject as ValkeyDataType>::load_from_rdb(rdb, encver) {
         let bb = Box::new(item);

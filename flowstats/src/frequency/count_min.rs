@@ -72,12 +72,32 @@ impl CountMinSketch {
         assert!(epsilon > 0.0 && epsilon < 1.0, "epsilon must be in (0, 1)");
         assert!(delta > 0.0 && delta < 1.0, "delta must be in (0, 1)");
 
+        let (width, depth) = Self::dimensions_for(epsilon, delta);
+        Self::with_dimensions(width, depth)
+    }
+
+    /// The `(width, depth)` that `new(epsilon, delta)` would allocate, without allocating.
+    /// A width too large for `usize` saturates to `usize::MAX`.
+    pub fn dimensions_for(epsilon: f64, delta: f64) -> (usize, usize) {
         // width = ceil(e / epsilon)
         // depth = ceil(ln(1/delta))
         let width = math::ceil(core::f64::consts::E / epsilon) as usize;
         let depth = math::ceil(math::ln(1.0 / delta)) as usize;
+        (width, depth)
+    }
 
-        Self::with_dimensions(width, depth)
+    /// The `size_bytes()` a sketch of these dimensions will report, without allocating.
+    /// Returns `None` if the size does not fit in `usize`.
+    pub fn size_bytes_for(width: usize, depth: usize) -> Option<usize> {
+        let counters = width
+            .checked_mul(depth)?
+            .checked_mul(core::mem::size_of::<u64>())?;
+        let row_headers = depth.checked_mul(core::mem::size_of::<Vec<u64>>())?;
+        let seeds = depth.checked_mul(core::mem::size_of::<u64>())?;
+        core::mem::size_of::<Self>()
+            .checked_add(row_headers)?
+            .checked_add(counters)?
+            .checked_add(seeds)
     }
 
     /// Create a Count-Min Sketch with specific dimensions
@@ -429,6 +449,7 @@ mod tests {
             + 2000 * 5 * 8
             + 5 * 8;
         assert_eq!(cms.size_bytes(), expected);
+        assert_eq!(CountMinSketch::size_bytes_for(2000, 5), Some(expected));
         // Adding items does not change the size.
         let _ = cms.add(b"apple", 5);
         assert_eq!(cms.size_bytes(), expected);
@@ -442,5 +463,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(restored.size_bytes(), expected);
+    }
+
+    #[test]
+    fn test_size_bytes_for_matches_allocation_and_rejects_overflow() {
+        for (width, depth) in [(1, 1), (2000, 5), (2719, 7)] {
+            let cms = CountMinSketch::with_dimensions(width, depth);
+            assert_eq!(
+                CountMinSketch::size_bytes_for(width, depth),
+                Some(cms.size_bytes())
+            );
+        }
+        assert_eq!(CountMinSketch::size_bytes_for(usize::MAX, 2), None);
+        assert_eq!(CountMinSketch::size_bytes_for(usize::MAX / 8 + 1, 1), None);
+        assert_eq!(CountMinSketch::size_bytes_for(1, usize::MAX), None);
+    }
+
+    #[test]
+    fn test_dimensions_for_matches_new() {
+        let cms = CountMinSketch::new(0.001, 0.001);
+        assert_eq!(
+            CountMinSketch::dimensions_for(0.001, 0.001),
+            (cms.width(), cms.depth())
+        );
+        // A tiny epsilon saturates the width instead of wrapping.
+        assert_eq!(CountMinSketch::dimensions_for(1e-300, 0.5).0, usize::MAX);
     }
 }

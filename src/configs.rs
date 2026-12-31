@@ -30,18 +30,22 @@ pub const BLOOM_USE_RANDOM_SEED_DEFAULT: bool = true;
 
 pub const BLOOM_DEFRAG_DEFAULT: bool = true;
 
-// Max Memory usage allowed overall within a bloom object (128MB).
-// Beyond this threshold, a bloom object is classified as large.
-// Write operations that result in bloom object allocation larger than this size will be rejected.
+// Max memory usage allowed per object (128MB), set separately for each data type.
+// Write operations that would allocate a larger object are rejected.
 pub const BLOOM_MEMORY_LIMIT_PER_OBJECT_DEFAULT: i64 = 128 * 1024 * 1024;
 pub const BLOOM_MEMORY_LIMIT_PER_OBJECT_MIN: i64 = 0;
 pub const BLOOM_MEMORY_LIMIT_PER_OBJECT_MAX: i64 = i64::MAX;
+pub const CMS_MEMORY_LIMIT_PER_OBJECT_DEFAULT: i64 = 128 * 1024 * 1024;
+pub const CMS_MEMORY_LIMIT_PER_OBJECT_MIN: i64 = 0;
+pub const CMS_MEMORY_LIMIT_PER_OBJECT_MAX: i64 = i64::MAX;
 
 lazy_static! {
     pub static ref BLOOM_CAPACITY: AtomicI64 = AtomicI64::new(BLOOM_CAPACITY_DEFAULT);
     pub static ref BLOOM_EXPANSION: AtomicI64 = AtomicI64::new(BLOOM_EXPANSION_DEFAULT);
     pub static ref BLOOM_MEMORY_LIMIT_PER_OBJECT: AtomicI64 =
         AtomicI64::new(BLOOM_MEMORY_LIMIT_PER_OBJECT_DEFAULT);
+    pub static ref CMS_MEMORY_LIMIT_PER_OBJECT: AtomicI64 =
+        AtomicI64::new(CMS_MEMORY_LIMIT_PER_OBJECT_DEFAULT);
     pub static ref BLOOM_USE_RANDOM_SEED: AtomicBool = AtomicBool::default();
     pub static ref BLOOM_DEFRAG: AtomicBool = AtomicBool::new(BLOOM_DEFRAG_DEFAULT);
     pub static ref BLOOM_FP_RATE_F64: Mutex<f64> = Mutex::new(
